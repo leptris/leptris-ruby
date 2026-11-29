@@ -1506,6 +1506,22 @@ attach_function :leptris_parse_string,
       rescue ::FFI::NotFoundError
         nil
       end
+      # libleptris 1.9.454 (leptris#2181 campaign close): the
+      # processor-dialect dial — nonzero arms the 1.1 reading
+      # (wildcard-admitted ID-typed globals join the ID table with
+      # duplicate detection, §C.4) for unmarked schemas; 0 restores
+      # the schema-marker-driven posture. An explicit 1.0 pin
+      # (@version/vc:maxVersion) still wins over the caller's dial.
+      # SOFT attach: engines before 1.9.454 lack the symbol, and a
+      # hard attach would break every face at load for the whole
+      # gem — callers gate on FFI.respond_to?(
+      # :leptris_xsd_set_processor_dialect).
+      begin
+        attach_function :leptris_xsd_set_processor_dialect,
+          [:leptris_xsd_schema, :int], :int
+      rescue ::FFI::NotFoundError
+        nil
+      end
       # Slice 2 (libleptris 1.9.319, #1075): lexical validation.
       # Built-ins take the "xs:NAME" reference spelling; -1 = not
       # in the tier-1 table. simple_valid resolves a user
