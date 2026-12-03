@@ -34,6 +34,12 @@ is one PR (version.rb + Rakefile pin + CHANGELOG) then the release
 workflow; ffi.rb mirrors the public header so the attached-vs-
 exported audit (`nm -gU`) catches drift.
 
-**The recover mode** — `recover: true` parses return an empty
-document with the failure recorded on the thread-global last error
-(+ position), instead of raising ParseError.
+**The recover mode** — malformed input is recovered by DEFAULT
+(Nokogiri parity, ruby#465/#478): a best-effort tree — or an empty
+document when nothing can be salvaged — with the recovery diagnostics
+on `doc.errors` and the failure on the thread-global last error (+
+position), instead of raising ParseError; `recover: false` /
+`strict: true` raise. Recover is a FALLBACK, not the lane (ruby#697):
+every parse rides the strict native fast path first and only failed
+input is re-run through the recover lane, so the default costs
+nothing on well-formed input.
