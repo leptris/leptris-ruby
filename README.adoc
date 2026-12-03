@@ -134,25 +134,31 @@ doc = Leptris::XML.parse_file("books.xml")
 This is the direct Nokogiri equivalent of `Nokogiri::XML(...)`. The
 returned object is a `Leptris::XML::Document`.
 
-Malformed input raises `Leptris::XML::ParseError`. Parse with
-`recover: true` to get libxml2's `XML_PARSE_RECOVER` semantics
-instead — a best-effort partial tree back, with the recovered
-diagnostics on `doc.errors` (leptris-ruby#465):
+Malformed input is RECOVERED by default — Nokogiri parity
+(leptris-ruby#465/#478): `Leptris::XML.parse("<a><b></a>")` never
+raises, hands back libxml2's `XML_PARSE_RECOVER` shape (a best-effort
+tree, or an empty document for input with nothing to salvage), and
+exposes the recovery diagnostics on `doc.errors`:
 
 [source,ruby]
 ----
-doc = Leptris::XML.parse("<a><b></a>", recover: true)
+doc = Leptris::XML.parse("<a><b></a>")
 doc.root.name                           # => "a"
-doc.errors.first.message                # => "..."
+doc.errors.first.message                # => "Element b closed implicitly by </a>"
 ----
 
-**Nokogiri compatibility note (leptris-ruby#465):** nokogiri
-recovers by DEFAULT — `Nokogiri::XML("<a><b></a>")` never raises and
-exposes `doc.errors`. leptris keeps the stricter default (malformed
-input raises; the failure detail is on the raised ParseError) — the
-same information, delivered as an exception instead of silent
-recovery. Migrating consumers that relied on nokogiri's recover-by-
-default should pass `recover: true` or rescue `Leptris::XML::ParseError`.
+Pass `recover: false` (or `strict: true`) for the raise-on-malformed
+behavior: `Leptris::XML::ParseError` carries the engine's failure
+detail, and `Document#last_error_position` the `[line, column]`.
+
+**Recover is a fallback, not the lane (leptris-ruby#697).** Every parse
+rides the strict native fast path first; only when that parse fails
+does a `recover: true` parse re-run the input through the
+error-tolerant lane. Well-formed input builds the identical DOM under
+both lanes (pinned by `spec/xml/recover_fast_path_spec.rb`), so the
+default pays nothing for its tolerance — `recover: false` buys no
+speed on well-formed input, and the double parse lands only on
+malformed input.
 
 == HTML parsing
 
@@ -900,10 +906,15 @@ Notable differences:
 * Expanded-name attribute access: `Element#attribute_ns(uri, local)` /
   `#has_attribute_ns?(uri, local)` — XML Namespaces 1.0 semantics
   (cross-prefix match, nil URI matches no-namespace, xmlns invisible).
-* `Leptris::XML.parse(xml, recover: true)` returns an empty document
-  with the failure recorded on the thread-global last error instead of
-  raising ParseError — libxml2 `XML_PARSE_RECOVER` semantics. The
-  companion `Document#last_error_position` returns `[line, column]`.
+* `Leptris::XML.parse(xml)` recovers malformed input by default
+  (Nokogiri parity): a best-effort tree with the recovery diagnostics
+  on `doc.errors`, or an empty document when nothing can be salvaged
+  — libxml2 `XML_PARSE_RECOVER` semantics, never a raise. The strict
+  fast path runs first and recover is the fallback
+  (leptris-ruby#697), so the default costs nothing on well-formed
+  input; `recover: false` / `strict: true` raise `ParseError` instead.
+  The companion `Document#last_error_position` returns `[line, column]`
+  of the most recent failure on the thread.
 * `Leptris::XML.parse(xml, readonly: true)` (or `Document#readonly!`)
   freezes the document for reading: mutations raise ReadOnlyError, read
   methods memoize aggressively. Faster steady state; no Nokogiri

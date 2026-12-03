@@ -2,6 +2,28 @@
 
 ### Fixed
 
+- **`Document.parse` rides the strict native fast path for every
+  caller; `recover: true` (the Nokogiri-parity default) is the
+  fallback (leptris-ruby#697).** The recover lane was the whole
+  default path — the fast path was gated on `options.nil? && !recover`,
+  never true for default callers — so every default parse paid the
+  error-tolerant lane (the issue's probe: 4.4 ms vs 2.9 ms for
+  `recover: false` on serialbench medium.xml). Now the strict parse
+  runs first and only failed input is re-run through the recover
+  lane (the previous default, byte for byte); the default lane
+  measures within noise of `recover: false` (process CPU time on
+  darwin arm64: 0.98–0.99x on medium.xml, 1.01x on a 354 B document
+  where the recover lane's per-call setup had cost 1.29–1.30x).
+  Well-formed input builds the identical DOM
+  under both lanes — pinned over a shape battery in
+  `spec/xml/recover_fast_path_spec.rb` and probed over 827 corpus
+  inputs (0 divergences) — and malformed input recovers exactly as
+  before (13 recovered-tree pins, including the unrecoverable
+  empty-document cases). The `options:` lane takes the same
+  fast-first shape (flags first, the recover struct on failure). Side
+  effect: a UTF-16 document passed as a String now parses on the
+  default lane (the recover lane's FFI string marshalling rejected it
+  with ArgumentError; `recover: false` always parsed it).
 - RelaxNG: a `combine="interleave"` define can add an element between
   the members of a base sequence again (regression in 1.9.428.0, fixed
   by engine 1.9.429; leptris/leptris#2094). Regression spec with the

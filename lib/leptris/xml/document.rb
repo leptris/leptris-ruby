@@ -144,6 +144,16 @@ class Leptris::XML::Document
   # default — a best-effort tree plus doc.errors, never a raise.
   # Pass `strict: true` (or rescue ParseError) for the historical
   # raise-on-malformed behavior.
+  #
+  # ruby#697: recover is the FALLBACK, not the lane. Every parse rides
+  # the strict native fast path FIRST; only when that parse fails does
+  # a recover: true parse re-run the input through the error-tolerant
+  # lane (the pre-#697 default). Well-formed input — the overwhelmingly
+  # common case — builds the identical DOM under both lanes
+  # (spec/xml/recover_fast_path_spec.rb pins the equivalence), so the
+  # semantics are unchanged and the fast path is reachable by default
+  # again (~1.5x on serialbench medium). The double parse lands only
+  # on malformed input, which is already an error path.
   def self.parse(xml_or_io, options: nil, readonly: false,
                  recover: true, strict: false)
     recover = false if strict
@@ -151,67 +161,84 @@ class Leptris::XML::Document
     if xml.empty?
       raise Leptris::XML::ParseError, "empty input"
     end
-    # The default path (no options, no recover) allocates nothing:
-    # ParseOptions.new here would only discover flags==0 (#187 —
-    # per-call overhead is most of a small-document parse).
-    if options.nil? && !recover
-      # TODO.perf/35: parse + wrapper + lifetime handle in one C
-      # dispatch; failure raises through the shared path below.
-      if defined?(Leptris::XML::NATIVE_FAST)
-        doc = if recover
-                Leptris::XML::Native.parse_binding_document(xml, true)
-              else
-                Leptris::XML::Native.parse_binding_document(xml)
-              end
+    # The default path (no options) allocates nothing: ParseOptions.new
+    # here would only discover flags==0 (#187 — per-call overhead is
+    # most of a small-document parse). A given options object is
+    # normalized exactly as before: recover: true merges into it, and
+    # its own recover? flag stays authoritative (recover: false passed
+    # alongside a recovering options object still recovers).
+    if options.nil?
+      flags = 0
+      recovering = recover
+    else
+      unless options.is_a?(Leptris::XML::ParseOptions)
+        raise ArgumentError, "options must be a Leptris::XML::ParseOptions"
+      end
+      options = options | Leptris::XML::ParseOptions.new(recover: true) if
+        recover && !options.recover?
+      flags = options.flags
+      recovering = options.recover?
+    end
+    doc = parse_strict(xml, flags)
+    if doc.nil?
+      unless recovering
         raise Leptris::XML::ParseError,
               "leptris_parse_string failed: " +
-              Leptris::XML::FFI.leptris_last_error.to_s if doc.nil?
-        return doc.tap { |d| d.readonly! if readonly }
+              Leptris::XML::FFI.leptris_last_error.to_s
       end
-      raw = Leptris::XML::FFI.leptris_parse_string(xml, xml.bytesize, nil)
-      if raw.null?
-        raise Leptris::XML::ParseError,
-          "leptris_parse_string failed: " +
-          Leptris::XML::FFI.leptris_last_error.to_s
-      end
-      return wrap(raw).tap { |doc| doc.readonly! if readonly }
+      doc = parse_recovering(xml, options)
     end
-    if options.nil?
-      options = Leptris::XML::ParseOptions.new(recover: recover)
-    elsif !options.is_a?(Leptris::XML::ParseOptions)
-      raise ArgumentError, "options must be a Leptris::XML::ParseOptions"
-    elsif recover && !options.recover?
-      options = options | Leptris::XML::ParseOptions.new(recover: true)
+    doc.tap { |d| d.readonly! if readonly }
+  end
+
+  # The strict lane: leptris_parse_string (flags == 0) or
+  # leptris_parse_string_flags, through the native face when the
+  # compiled layer is loaded. Returns the wrapped document, or nil when
+  # the parse fails (the failure detail is in the thread-local
+  # leptris_last_error). Never raises.
+  def self.parse_strict(xml, flags)
+    if defined?(Leptris::XML::NATIVE_FAST) && flags.zero?
+      # TODO.perf/35: parse + wrapper + lifetime handle in one C
+      # dispatch.
+      return Leptris::XML::Native.parse_binding_document(xml)
     end
-    # The status out-param is nullable; the thread-local last error
-    # carries failure detail, and skipping the per-parse MemoryPointer
-    # is measurable on small documents.
     raw =
-      if options.struct_required?
-        # Recover is a struct field, not a parse flag — the options
-        # struct path (leptris_parse_string_ex) is the only carrier.
-        options_struct = options.to_c_struct
-        Leptris::XML::FFI.leptris_parse_string_ex(
-          xml, xml.bytesize, options_struct.pointer, nil)
-      elsif options.flags.zero?
+      if flags.zero?
         Leptris::XML::FFI.leptris_parse_string(xml, xml.bytesize, nil)
       else
         Leptris::XML::FFI.leptris_parse_string_flags(
-          xml, xml.bytesize, options.flags, nil)
+          xml, xml.bytesize, flags, nil)
       end
-    if raw.null?
-      if options.recover?
-        # Unreachable in practice: recover returns an empty document
-        # rather than NULL; kept so a contract change fails loudly.
-        raise Leptris::XML::Error,
-          "leptris_parse_string_ex returned NULL under recover"
-      end
-      raise Leptris::XML::ParseError,
-        "leptris_parse_string failed: " +
-        Leptris::XML::FFI.leptris_last_error.to_s
-    end
-    wrap(raw).tap { |doc| doc.readonly! if readonly }
+    raw.null? ? nil : wrap(raw)
   end
+
+  # The recover lane (ruby#697 fallback; ruby#465 semantics): the
+  # options-struct entry is the only carrier — recover is a struct
+  # field, not a parse flag. +options+ carries the caller's flags (nil
+  # = the default lane). Always rides FFI: the struct's strict_mode /
+  # max_depth are -1 / 0 (keep the thread defaults) where the native
+  # face's recover branch pins strict_mode, and this path runs only
+  # after a parse already failed — there is no hot path to protect.
+  # The engine answers an empty document rather than NULL under
+  # recover; a NULL here means that contract changed — fail loudly.
+  def self.parse_recovering(xml, options)
+    options ||= Leptris::XML::ParseOptions.new(recover: true)
+    options = options | Leptris::XML::ParseOptions.new(recover: true) unless
+      options.recover?
+    # The status out-param is nullable; the thread-local last error
+    # carries failure detail, and skipping the per-parse MemoryPointer
+    # is measurable on small documents.
+    raw = Leptris::XML::FFI.leptris_parse_string_ex(
+      xml, xml.bytesize, options.to_c_struct.pointer, nil)
+    if raw.null?
+      # Unreachable in practice: recover returns an empty document
+      # rather than NULL; kept so a contract change fails loudly.
+      raise Leptris::XML::Error,
+            "leptris_parse_string_ex returned NULL under recover"
+    end
+    wrap(raw)
+  end
+  private_class_method :parse_strict, :parse_recovering
 
   def self.parse_file(path, readonly: false)
     raw = Leptris::XML::FFI.leptris_parse_file(path, nil)
