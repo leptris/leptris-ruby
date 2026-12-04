@@ -50,19 +50,43 @@ module ParseLaneProbeFfi
     super
   end
 end
-Leptris::XML::FFI.singleton_class.prepend(ParseLaneProbeFfi)
 
-if defined?(Leptris::XML::Native)
-  module ParseLaneProbeNative
-    def parse_binding_document(*args)
-      ParseLaneProbe.record(args.size > 1 && args[1] ? :native_recover : :native_strict)
-      super
-    end
-  end
-  Leptris::XML::Native.singleton_class.prepend(ParseLaneProbeNative)
+# aarch64-mingw-ucrt freezes Leptris::XML::FFI for Ractor shareability
+# (ffi.rb — the ffi gem's libffi #905 workaround), and a frozen module
+# takes no prepend: the probe cannot attach there. Lane assertions carry
+# :lane_probe and skip on that platform; every behavior assertion (the
+# shape battery, the recovered-tree pins, the raise pins) runs everywhere.
+FFI_PROBED = begin
+  Leptris::XML::FFI.singleton_class.prepend(ParseLaneProbeFfi)
+  true
+rescue FrozenError
+  false
 end
 
+NATIVE_PROBED =
+  if defined?(Leptris::XML::Native)
+    module ParseLaneProbeNative
+      def parse_binding_document(*args)
+        ParseLaneProbe.record(args.size > 1 && args[1] ? :native_recover : :native_strict)
+        super
+      end
+    end
+    begin
+      Leptris::XML::Native.singleton_class.prepend(ParseLaneProbeNative)
+      true
+    rescue FrozenError
+      false
+    end
+  else
+    true
+  end
+
+LANE_PROBE = FFI_PROBED && NATIVE_PROBED
+
 RSpec.describe "Document.parse: strict fast path first, recover as the fallback (leptris-ruby#697)" do
+  before(:each, :lane_probe) do
+    skip "the lane probe cannot attach: Leptris::XML::FFI is frozen on #{RUBY_PLATFORM} (ffi.rb)" unless LANE_PROBE
+  end
   around do |example|
     ParseLaneProbe.calls.clear
     ParseLaneProbe.active = true
@@ -177,7 +201,7 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
   }.freeze
 
   describe "the default lane for well-formed input" do
-    it "never consults the recover carrier and rides the strict lane once" do
+    it "never consults the recover carrier and rides the strict lane once", :lane_probe do
       doc, lanes = parse_probe("<r><a id='1'>text</a><b/></r>")
       expect(lanes).to eq([:strict])
       expect(lanes).not_to include(:recover)
@@ -186,7 +210,7 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
       doc&.free
     end
 
-    it "does so for every well-formed shape in the battery" do
+    it "does so for every well-formed shape in the battery", :lane_probe do
       WELL_FORMED.each_value do |xml|
         ParseLaneProbe.calls.clear
         doc, = parse_probe(xml)
@@ -195,7 +219,7 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
       end
     end
 
-    it "does so through the top-level Leptris::XML.parse entry" do
+    it "does so through the top-level Leptris::XML.parse entry", :lane_probe do
       doc = Leptris::XML.parse("<r><a/></r>")
       expect(doc.root.name).to eq("r")
       expect(ParseLaneProbe.lanes).to eq([:strict])
@@ -203,14 +227,14 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
       doc&.free
     end
 
-    it "does so through Document.open" do
+    it "does so through Document.open", :lane_probe do
       Leptris::XML::Document.open("<r/>") do |doc|
         expect(doc.root.name).to eq("r")
       end
       expect(ParseLaneProbe.lanes).to eq([:strict])
     end
 
-    it "keeps the readonly kwarg riding the same lane" do
+    it "keeps the readonly kwarg riding the same lane", :lane_probe do
       doc, lanes = parse_probe("<r/>", readonly: true)
       expect(lanes).to eq([:strict])
       expect(doc.readonly?).to eq(true)
@@ -218,14 +242,14 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
       doc&.free
     end
 
-    it "keeps the strict kwarg riding the same lane" do
+    it "keeps the strict kwarg riding the same lane", :lane_probe do
       doc, lanes = parse_probe("<r/>", strict: true)
       expect(lanes).to eq([:strict])
     ensure
       doc&.free
     end
 
-    it "rides the flags lane once when ParseOptions are given" do
+    it "rides the flags lane once when ParseOptions are given", :lane_probe do
       doc, lanes = parse_probe("<r>\n  <a/>\n</r>", options: Leptris::XML::ParseOptions.noblanks)
       expect(lanes).to eq([:strict])
       expect(lanes).not_to include(:recover)
@@ -259,14 +283,20 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
   describe "the recover fallback for malformed input" do
     RECOVERED.each do |label, (expected_xml, expected_errors)|
       it "recovers exactly as before: #{label}" do
-        doc, lanes = parse_probe(MALFORMED.fetch(label))
-        expect(lanes).to eq(%i[strict recover])
+        doc = Leptris::XML::Document.parse(MALFORMED.fetch(label))
         expect(doc.errors.map { |e| [e.message, e.severity] }).to eq(expected_errors)
         if expected_xml.nil?
           expect(doc.root).to be_nil
         else
           expect(doc.to_xml).to eq(expected_xml)
         end
+      ensure
+        doc&.free
+      end
+
+      it "reaches that result through strict then recover: #{label}", :lane_probe do
+        doc, lanes = parse_probe(MALFORMED.fetch(label))
+        expect(lanes).to eq(%i[strict recover])
       ensure
         doc&.free
       end
@@ -295,7 +325,8 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
       doc&.free
     end
 
-    it "consults the recover carrier exactly once after a failed strict parse with ParseOptions" do
+    it "consults the recover carrier exactly once after a failed strict parse with ParseOptions",
+       :lane_probe do
       doc, lanes = parse_probe("<r><a></r>", options: Leptris::XML::ParseOptions.noblanks)
       expect(lanes).to eq(%i[strict recover])
       expect(doc.to_xml).to eq('<?xml version="1.0"?><r><a/></r>')
@@ -303,7 +334,8 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
       doc&.free
     end
 
-    it "keeps an explicit recover: true on the strict lane's success (one parse, no fallback)" do
+    it "keeps an explicit recover: true on the strict lane's success (one parse, no fallback)",
+       :lane_probe do
       doc, lanes = parse_probe("<r/>", recover: true)
       expect(lanes).to eq([:strict])
     ensure
@@ -319,7 +351,7 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
         .to raise_error(Leptris::XML::ParseError, /leptris_parse_string failed/)
     end
 
-    it "never consults the recover carrier" do
+    it "never consults the recover carrier", :lane_probe do
       expect { Leptris::XML::Document.parse("<r><a></r>", recover: false) }
         .to raise_error(Leptris::XML::ParseError)
       expect(ParseLaneProbe.lanes).to eq([:strict])
@@ -329,7 +361,7 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
       expect(ParseLaneProbe.lanes).to eq([:strict])
     end
 
-    it "raises ParseError with ParseOptions given" do
+    it "raises ParseError with ParseOptions given", :lane_probe do
       expect do
         Leptris::XML::Document.parse("<r><a></r>", options: Leptris::XML::ParseOptions.noblanks,
                                                    recover: false)
@@ -343,10 +375,17 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
     end
 
     it "keeps ParseOptions#recover? authoritative when recover: false is passed alongside" do
+      doc, = parse_probe("<r><a></r>", options: Leptris::XML::ParseOptions.recovering,
+                                       recover: false)
+      expect(doc.to_xml).to eq('<?xml version="1.0"?><r><a/></r>')
+    ensure
+      doc&.free
+    end
+
+    it "routes that authoritative recovery through strict then recover", :lane_probe do
       doc, lanes = parse_probe("<r><a></r>", options: Leptris::XML::ParseOptions.recovering,
                                              recover: false)
       expect(lanes).to eq(%i[strict recover])
-      expect(doc.to_xml).to eq('<?xml version="1.0"?><r><a/></r>')
     ensure
       doc&.free
     end
