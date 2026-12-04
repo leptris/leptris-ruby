@@ -8,29 +8,98 @@ require "spec_helper"
 # recover: true parse re-run the input through the error-tolerant
 # lane. Well-formed input builds the identical DOM under both lanes, so
 # default semantics are unchanged while the fast path is reachable by
-# default again (~1.5x on serialbench medium).
+# default again.
 #
-# Lane observability without timing: leptris_parse_string_ex (the
-# options-struct entry) is the recover lane's ONLY carrier — the strict
-# lane is leptris_parse_string / _flags through the native face when
-# loaded, else through FFI. The probe below prepends counters onto those
-# entries and records only while a probe is active.
+# Lane observability without timing — counters prepended onto the
+# Ruby-side seams each lane MUST cross:
+#
+#   strict lane   :: the native face (Native.parse_binding_document)
+#                    when the compiled layer is loaded, else FFI's
+#                    leptris_parse_string / leptris_parse_string_flags
+#                    (the flags lane is FFI-only — no native face)
+#   recover lane  :: leptris_parse_string_ex, the options-struct entry
+#                    — recover is a struct field, not a parse flag —
+#                    whose Ruby-side twin is ParseOptions#to_c_struct
+#                    (only parse_recovering builds a C options struct)
+#
+# CONFIGURATION-AWARE (windows-11-arm): ffi.rb freezes Leptris::XML::FFI
+# at load on aarch64-mingw-ucrt (Library#freeze — the Ractor redemption
+# path for ffi's un-shareable Proc wrappers there), so its entries
+# cannot be prepended (FrozenError at load). Each probe is installed
+# only when its target is not frozen — the frozen state is read up
+# front, nothing is rescued — and a lane assertion skips explicitly,
+# naming the configuration, only when no probe could be installed on
+# an entry that lane crosses. On windows-11-arm the native face and
+# ParseOptions#to_c_struct still carry the strict and recover lanes,
+# so only the FFI-only flags lane skips there. The tree, diagnostic
+# and raise pins never depend on the probes and run everywhere.
 module ParseLaneProbe
-  LANES = { ex: :recover, strict: :strict, flags: :strict,
-            native_strict: :strict, native_recover: :recover }.freeze
+  ENTRY_LANE = { ex: :recover, strict: :strict, flags: :strict,
+                 native_strict: :strict, native_recover: :recover,
+                 struct: :recover }.freeze
+
+  # No probe on any strict-lane entry: FFI frozen AND no native layer.
+  UNAVAILABLE =
+    "lane assertions skipped: Leptris::XML::FFI is frozen in this " \
+    "configuration (ffi.rb — Library#freeze on aarch64-mingw-ucrt, the " \
+    "Ractor redemption path) and the native layer is not loaded, so " \
+    "the strict lane crosses no entry a probe can observe"
+
+  # The flags lane has no native face: FFI-only by construction.
+  FLAGS_UNAVAILABLE =
+    "flags-lane assertions skipped: ParseOptions parses ride FFI's " \
+    "leptris_parse_string_flags (no native face) and " \
+    "Leptris::XML::FFI is frozen in this configuration (ffi.rb — " \
+    "Library#freeze on aarch64-mingw-ucrt), so the entry cannot be " \
+    "prepended"
+
   class << self
     attr_accessor :active
+    attr_writer :ffi_probe, :native_probe, :struct_probe
     attr_reader :calls
   end
   @active = false
   @calls = []
+  @ffi_probe = @native_probe = @struct_probe = false
 
   def self.record(entry)
-    @calls << LANES.fetch(entry) if @active
+    @calls << entry if @active
   end
 
+  # The lanes consulted, in call order. With the FFI probe installed the
+  # recover lane is read off leptris_parse_string_ex itself; the
+  # options-struct build is the same lane's twin and is dropped so the
+  # lane is never counted twice.
   def self.lanes
-    @calls.dup
+    recorded = ffi_probe? ? @calls.reject { |entry| entry == :struct } : @calls
+    recorded.map { |entry| ENTRY_LANE.fetch(entry) }
+  end
+
+  def self.ffi_probe?
+    @ffi_probe
+  end
+
+  def self.native_probe?
+    @native_probe
+  end
+
+  # The default lane's strict parse: native face, else FFI
+  # leptris_parse_string.
+  def self.strict_observable?
+    native_probe? || ffi_probe?
+  end
+
+  # The flags lane (ParseOptions given): FFI-only.
+  def self.flags_observable?
+    ffi_probe?
+  end
+
+  def self.recover_observable?
+    ffi_probe? || @struct_probe
+  end
+
+  def self.default_lanes_observable?
+    strict_observable? && recover_observable?
   end
 end
 
@@ -51,42 +120,34 @@ module ParseLaneProbeFfi
   end
 end
 
-# aarch64-mingw-ucrt freezes Leptris::XML::FFI for Ractor shareability
-# (ffi.rb — the ffi gem's libffi #905 workaround), and a frozen module
-# takes no prepend: the probe cannot attach there. Lane assertions carry
-# :lane_probe and skip on that platform; every behavior assertion (the
-# shape battery, the recovered-tree pins, the raise pins) runs everywhere.
-FFI_PROBED = begin
-  Leptris::XML::FFI.singleton_class.prepend(ParseLaneProbeFfi)
-  true
-rescue FrozenError
-  false
+module ParseLaneProbeNative
+  def parse_binding_document(*args)
+    ParseLaneProbe.record(args.size > 1 && args[1] ? :native_recover : :native_strict)
+    super
+  end
 end
 
-NATIVE_PROBED =
-  if defined?(Leptris::XML::Native)
-    module ParseLaneProbeNative
-      def parse_binding_document(*args)
-        ParseLaneProbe.record(args.size > 1 && args[1] ? :native_recover : :native_strict)
-        super
-      end
-    end
-    begin
-      Leptris::XML::Native.singleton_class.prepend(ParseLaneProbeNative)
-      true
-    rescue FrozenError
-      false
-    end
-  else
-    true
+module ParseLaneProbeStruct
+  def to_c_struct
+    ParseLaneProbe.record(:struct)
+    super
   end
+end
 
-LANE_PROBE = FFI_PROBED && NATIVE_PROBED
+unless Leptris::XML::FFI.frozen? || Leptris::XML::FFI.singleton_class.frozen?
+  Leptris::XML::FFI.singleton_class.prepend(ParseLaneProbeFfi)
+  ParseLaneProbe.ffi_probe = true
+end
+if defined?(Leptris::XML::Native) && !Leptris::XML::Native.singleton_class.frozen?
+  Leptris::XML::Native.singleton_class.prepend(ParseLaneProbeNative)
+  ParseLaneProbe.native_probe = true
+end
+unless Leptris::XML::ParseOptions.frozen?
+  Leptris::XML::ParseOptions.prepend(ParseLaneProbeStruct)
+  ParseLaneProbe.struct_probe = true
+end
 
 RSpec.describe "Document.parse: strict fast path first, recover as the fallback (leptris-ruby#697)" do
-  before(:each, :lane_probe) do
-    skip "the lane probe cannot attach: Leptris::XML::FFI is frozen on #{RUBY_PLATFORM} (ffi.rb)" unless LANE_PROBE
-  end
   around do |example|
     ParseLaneProbe.calls.clear
     ParseLaneProbe.active = true
@@ -200,65 +261,7 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
     "unrecoverable: attribute without a value" => [nil, []]
   }.freeze
 
-  describe "the default lane for well-formed input" do
-    it "never consults the recover carrier and rides the strict lane once", :lane_probe do
-      doc, lanes = parse_probe("<r><a id='1'>text</a><b/></r>")
-      expect(lanes).to eq([:strict])
-      expect(lanes).not_to include(:recover)
-      expect(doc.root.name).to eq("r")
-    ensure
-      doc&.free
-    end
-
-    it "does so for every well-formed shape in the battery", :lane_probe do
-      WELL_FORMED.each_value do |xml|
-        ParseLaneProbe.calls.clear
-        doc, = parse_probe(xml)
-        doc&.free
-        expect(ParseLaneProbe.lanes).to eq([:strict]), "input: #{xml[0, 60].inspect}"
-      end
-    end
-
-    it "does so through the top-level Leptris::XML.parse entry", :lane_probe do
-      doc = Leptris::XML.parse("<r><a/></r>")
-      expect(doc.root.name).to eq("r")
-      expect(ParseLaneProbe.lanes).to eq([:strict])
-    ensure
-      doc&.free
-    end
-
-    it "does so through Document.open", :lane_probe do
-      Leptris::XML::Document.open("<r/>") do |doc|
-        expect(doc.root.name).to eq("r")
-      end
-      expect(ParseLaneProbe.lanes).to eq([:strict])
-    end
-
-    it "keeps the readonly kwarg riding the same lane", :lane_probe do
-      doc, lanes = parse_probe("<r/>", readonly: true)
-      expect(lanes).to eq([:strict])
-      expect(doc.readonly?).to eq(true)
-    ensure
-      doc&.free
-    end
-
-    it "keeps the strict kwarg riding the same lane", :lane_probe do
-      doc, lanes = parse_probe("<r/>", strict: true)
-      expect(lanes).to eq([:strict])
-    ensure
-      doc&.free
-    end
-
-    it "rides the flags lane once when ParseOptions are given", :lane_probe do
-      doc, lanes = parse_probe("<r>\n  <a/>\n</r>", options: Leptris::XML::ParseOptions.noblanks)
-      expect(lanes).to eq([:strict])
-      expect(lanes).not_to include(:recover)
-      expect(doc.root.children.map(&:name)).to eq(["a"])
-    ensure
-      doc&.free
-    end
-  end
-
+  # ---- tree and diagnostic pins: no probe, every configuration ----------
   describe "DOM equivalence of the strict and recover lanes on well-formed input" do
     def shape(doc)
       [doc.to_xml, doc.errors.map { |e| [e.message, e.severity] }, doc.last_error,
@@ -293,13 +296,6 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
       ensure
         doc&.free
       end
-
-      it "reaches that result through strict then recover: #{label}", :lane_probe do
-        doc, lanes = parse_probe(MALFORMED.fetch(label))
-        expect(lanes).to eq(%i[strict recover])
-      ensure
-        doc&.free
-      end
     end
 
     it "answers the same document as the recover lane called directly" do
@@ -325,19 +321,10 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
       doc&.free
     end
 
-    it "consults the recover carrier exactly once after a failed strict parse with ParseOptions",
-       :lane_probe do
-      doc, lanes = parse_probe("<r><a></r>", options: Leptris::XML::ParseOptions.noblanks)
-      expect(lanes).to eq(%i[strict recover])
+    it "carries the caller's ParseOptions flags into the fallback" do
+      doc = Leptris::XML::Document.parse("<r>\n  <a/>\n</r>",
+                                         options: Leptris::XML::ParseOptions.noblanks)
       expect(doc.to_xml).to eq('<?xml version="1.0"?><r><a/></r>')
-    ensure
-      doc&.free
-    end
-
-    it "keeps an explicit recover: true on the strict lane's success (one parse, no fallback)",
-       :lane_probe do
-      doc, lanes = parse_probe("<r/>", recover: true)
-      expect(lanes).to eq([:strict])
     ensure
       doc&.free
     end
@@ -351,22 +338,11 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
         .to raise_error(Leptris::XML::ParseError, /leptris_parse_string failed/)
     end
 
-    it "never consults the recover carrier", :lane_probe do
-      expect { Leptris::XML::Document.parse("<r><a></r>", recover: false) }
-        .to raise_error(Leptris::XML::ParseError)
-      expect(ParseLaneProbe.lanes).to eq([:strict])
-      ParseLaneProbe.calls.clear
-      expect { Leptris::XML::Document.parse("<broken", strict: true) }
-        .to raise_error(Leptris::XML::ParseError)
-      expect(ParseLaneProbe.lanes).to eq([:strict])
-    end
-
-    it "raises ParseError with ParseOptions given", :lane_probe do
+    it "raises ParseError with ParseOptions given" do
       expect do
         Leptris::XML::Document.parse("<r><a></r>", options: Leptris::XML::ParseOptions.noblanks,
                                                    recover: false)
       end.to raise_error(Leptris::XML::ParseError)
-      expect(ParseLaneProbe.lanes).to eq([:strict])
     end
 
     it "keeps strict: true raising ParseError" do
@@ -375,19 +351,133 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
     end
 
     it "keeps ParseOptions#recover? authoritative when recover: false is passed alongside" do
-      doc, = parse_probe("<r><a></r>", options: Leptris::XML::ParseOptions.recovering,
-                                       recover: false)
+      doc = Leptris::XML::Document.parse("<r><a></r>", options: Leptris::XML::ParseOptions.recovering,
+                                                       recover: false)
+      expect(doc.to_xml).to eq('<?xml version="1.0"?><r><a/></r>')
+    ensure
+      doc&.free
+    end
+  end
+
+  # ---- lane assertions: probe-dependent, skip explicitly when unobservable
+  describe "which engine entry each parse crosses" do
+    before do
+      skip ParseLaneProbe::UNAVAILABLE unless ParseLaneProbe.default_lanes_observable?
+    end
+
+    it "rides the strict lane once for well-formed input, never the recover carrier" do
+      doc, lanes = parse_probe("<r><a id='1'>text</a><b/></r>")
+      expect(lanes).to eq([:strict])
+      expect(doc.root.name).to eq("r")
+    ensure
+      doc&.free
+    end
+
+    it "does so for every well-formed shape in the battery" do
+      WELL_FORMED.each_value do |xml|
+        ParseLaneProbe.calls.clear
+        doc, = parse_probe(xml)
+        doc&.free
+        expect(ParseLaneProbe.lanes).to eq([:strict]), "input: #{xml[0, 60].inspect}"
+      end
+    end
+
+    it "does so through the top-level Leptris::XML.parse entry" do
+      doc = Leptris::XML.parse("<r><a/></r>")
+      expect(doc.root.name).to eq("r")
+      expect(ParseLaneProbe.lanes).to eq([:strict])
+    ensure
+      doc&.free
+    end
+
+    it "does so through Document.open" do
+      Leptris::XML::Document.open("<r/>") do |doc|
+        expect(doc.root.name).to eq("r")
+      end
+      expect(ParseLaneProbe.lanes).to eq([:strict])
+    end
+
+    it "keeps the readonly kwarg on the strict lane" do
+      doc, lanes = parse_probe("<r/>", readonly: true)
+      expect(lanes).to eq([:strict])
+      expect(doc.readonly?).to eq(true)
+    ensure
+      doc&.free
+    end
+
+    it "keeps an explicit recover: true on the strict lane when the strict parse succeeds" do
+      doc, lanes = parse_probe("<r/>", recover: true)
+      expect(lanes).to eq([:strict])
+    ensure
+      doc&.free
+    end
+
+    it "consults the strict lane then the recover carrier for every malformed shape" do
+      MALFORMED.each_value do |xml|
+        ParseLaneProbe.calls.clear
+        doc, = parse_probe(xml)
+        doc&.free
+        expect(ParseLaneProbe.lanes).to eq(%i[strict recover]), "input: #{xml[0, 60].inspect}"
+      end
+    end
+
+    it "consults the recover carrier exactly once per failed strict parse" do
+      doc, lanes = parse_probe("<r><a></r>")
+      expect(lanes).to eq(%i[strict recover])
       expect(doc.to_xml).to eq('<?xml version="1.0"?><r><a/></r>')
     ensure
       doc&.free
     end
 
-    it "routes that authoritative recovery through strict then recover", :lane_probe do
+    it "never consults the recover carrier under recover: false" do
+      expect { Leptris::XML::Document.parse("<r><a></r>", recover: false) }
+        .to raise_error(Leptris::XML::ParseError)
+      expect(ParseLaneProbe.lanes).to eq([:strict])
+    end
+
+    it "never consults the recover carrier under strict: true" do
+      expect { Leptris::XML::Document.parse("<broken", strict: true) }
+        .to raise_error(Leptris::XML::ParseError)
+      expect(ParseLaneProbe.lanes).to eq([:strict])
+    end
+
+    it "lets ParseOptions#recover? drive the fallback when recover: false is passed alongside" do
       doc, lanes = parse_probe("<r><a></r>", options: Leptris::XML::ParseOptions.recovering,
                                              recover: false)
       expect(lanes).to eq(%i[strict recover])
+      expect(doc.to_xml).to eq('<?xml version="1.0"?><r><a/></r>')
     ensure
       doc&.free
+    end
+
+    describe "the flags lane (ParseOptions given)" do
+      before do
+        skip ParseLaneProbe::FLAGS_UNAVAILABLE unless ParseLaneProbe.flags_observable?
+      end
+
+      it "rides the flags lane once for well-formed input, never the recover carrier" do
+        doc, lanes = parse_probe("<r>\n  <a/>\n</r>", options: Leptris::XML::ParseOptions.noblanks)
+        expect(lanes).to eq([:strict])
+        expect(doc.root.children.map(&:name)).to eq(["a"])
+      ensure
+        doc&.free
+      end
+
+      it "consults the flags lane then the recover carrier for malformed input" do
+        doc, lanes = parse_probe("<r><a></r>", options: Leptris::XML::ParseOptions.noblanks)
+        expect(lanes).to eq(%i[strict recover])
+        expect(doc.to_xml).to eq('<?xml version="1.0"?><r><a/></r>')
+      ensure
+        doc&.free
+      end
+
+      it "never consults the recover carrier under recover: false" do
+        expect do
+          Leptris::XML::Document.parse("<r><a></r>", options: Leptris::XML::ParseOptions.noblanks,
+                                                     recover: false)
+        end.to raise_error(Leptris::XML::ParseError)
+        expect(ParseLaneProbe.lanes).to eq([:strict])
+      end
     end
   end
 end
