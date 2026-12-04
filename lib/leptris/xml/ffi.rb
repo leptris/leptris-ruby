@@ -674,6 +674,14 @@ attach_function :leptris_parse_string,
         [:leptris_document, :string], :leptris_status
       attach_function :leptris_document_set_standalone,
         [:leptris_document, :int], :leptris_status
+      # 1.9.459 (#2278): the document URI — parse_file records the
+      # resolved path; an in-memory parse carries NONE until set.
+      # The document-uri property fn:document-uri() answers and what
+      # the root fn:base-uri() resolves xml:base against.
+      attach_function :leptris_document_uri,
+        [:leptris_document], UTF8_STRING
+      attach_function :leptris_document_set_uri,
+        [:leptris_document, :string], :leptris_status
       attach_function :leptris_document_set_doctype,
         [:leptris_document, :string, :string, :string], :leptris_doctype
       attach_function :leptris_document_append_pi,
