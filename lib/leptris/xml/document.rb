@@ -11,9 +11,7 @@ class Leptris::XML::Document
   # the explicit `free` path and the finalizer. This eliminates the
   # double-free that FFI::AutoPointer's release proc caused when
   # `Document#free` was called explicitly and then GC ran.
-  # +absorbed+ (engine #1548, #386): pool ownership moved to an
-  # absorber — the finalizer must never call the engine free.
-  Freed = Struct.new(:state, :absorbed)  # state: :alive | :freed
+  Freed = Struct.new(:state)  # state: :alive | :freed
 
   # Mutation version: advanced by every data mutation (via
   # Node#ensure_writable!, root=, add_pi). Node memos stamp the
@@ -339,7 +337,7 @@ class Leptris::XML::Document
 
   def self.finalizer(address, freed)
     proc do
-      next if freed.state == :freed || freed.absorbed
+      next if freed.state == :freed
       freed.state = :freed
       Leptris::XML::FFI.leptris_document_free(::FFI::Pointer.new(address))
     end
@@ -680,10 +678,11 @@ class Leptris::XML::Document
   # in one call. Every subsequent cross-document splice of other's
   # nodes into THIS document moves by reference — O(1), no deep
   # copy, no live-set doubling (the sectioned-cleanup flow's 7GB
-  # cg3 overrun). other's handle becomes handle-only: its #free
-  # releases just the wrapper; this document's free performs the
-  # real release. Chaining rejects (an absorbed document cannot
-  # absorb or be absorbed again). Returns self.
+  # cg3 overrun). other's #free releases only its handle while this
+  # document lives; this document's free then performs the real
+  # release, and a source that outlives it (engine #1557) performs
+  # the release itself. Chaining rejects (an absorbed document
+  # cannot absorb or be absorbed again). Returns self.
   def absorb(other)
     raise Leptris::XML::UseAfterFreeError if @freed.state == :freed
     unless other.is_a?(Leptris::XML::Document)
@@ -697,19 +696,12 @@ class Leptris::XML::Document
   end
 
   # Absorption bookkeeping (private seam — never set ivars across
-  # objects by hand): the absorbed document's #free skips the
-  # engine release, and splice seams skip source-side removals
-  # because absorbed splices MOVE the node (nothing to remove).
-  # The flag is mirrored into every release path (#386): the
-  # shared Freed struct (the no-native Ruby finalizer reads it)
-  # and the C lifetime handle (dh_free must be handle-only when
-  # the pool belongs to the absorber).
+  # objects by hand): splice seams skip source-side removals because
+  # absorbed splices MOVE the node (nothing to remove). The release
+  # paths need no flag — leptris_document_free reads the absorption
+  # state itself (engine #1557).
   def mark_absorbed_into(destination)
     @absorbed_into = destination
-    @freed.absorbed = true
-    if defined?(Leptris::XML::NATIVE_FAST)
-      Leptris::XML::Native.doc_handle_mark_absorbed(self)
-    end
   end
 
   def absorbed_into?(destination)
@@ -733,9 +725,10 @@ class Leptris::XML::Document
   def free
     return if @freed.state == :freed
     @freed.state = :freed
-    # An absorbed source's pool is owned by its destination — this
-    # free is handle-only; the destination's free releases memory.
-    unless absorbed? || c_ptr.nil?
+    # An absorbed source's pool belongs to its absorber: for it this
+    # call drops the handle, or — once the absorber died first — is
+    # the real release the engine deferred to it.
+    unless c_ptr.nil?
       Leptris::XML::FFI.leptris_document_free(c_ptr)
     end
     @c_ptr = nil
