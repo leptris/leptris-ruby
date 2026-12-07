@@ -20,7 +20,7 @@ name: repro-702
 
 on:
   push:
-    branches: ["repro/702/**"]
+    branches: ["repro/702*", "repro/702/**"]
   workflow_dispatch:
     inputs:
       leptris:
