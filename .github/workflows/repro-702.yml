@@ -501,7 +501,7 @@ jobs:
               ObjectSpace.each_object(klass) do |wm|
                 f = ObjectSpace.allocation_sourcefile(wm) || "?"
                 l = ObjectSpace.allocation_sourceline(wm)
-                m = ObjectSpace.allocation_method(wm)
+                m = ObjectSpace.allocation_method_id(wm)
                 site = "#{f}:#{l}"
                 site += " (#{m})" unless m.to_s.empty?
                 counts[site] += 1
