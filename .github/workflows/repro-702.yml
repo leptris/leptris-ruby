@@ -361,6 +361,9 @@ jobs:
       matrix:
         perturb: ${{ fromJson(needs.prepare.outputs.perturbs) }}
     steps:
+      - name: Install gdb
+        run: sudo apt-get update -q && sudo apt-get install -yq gdb
+
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.3"
@@ -387,6 +390,7 @@ jobs:
           puts "kept #{maps.size} weakmaps (#{maps.size * entries} entries) alive to exit"
           RB
           RUBY_BIN="$(command -v ruby)"
+          command -v gdb >/dev/null || { echo "gdb is missing"; exit 1; }
           ruby -v
           if [ "$PERTURB" != "none" ]; then export MALLOC_PERTURB_="$PERTURB"; fi
           hit=0
@@ -417,7 +421,7 @@ jobs:
               hit=1
               break
             fi
-            grep "kept \|exited normally" "bare-$i.log" | tail -1
+            grep "kept \|exited normally" "bare-$i.log" | tail -1 || true
           done
           if [ "$hit" = 0 ]; then
             echo "## bare control clean: $RUNS runs (perturb=$PERTURB)" >> "$GITHUB_STEP_SUMMARY"
@@ -446,6 +450,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
+      - name: Install gdb
+        run: sudo apt-get update -q && sudo apt-get install -yq gdb
+
       - name: Check out lutaml-model at the reported commit
         uses: actions/checkout@v6
         with:
@@ -537,7 +544,7 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cat weakmap-provenance.txt >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          grep -n "examples,\|live ObjectSpace" provenance-run.log | tail -8
+          grep -n "examples,\|live ObjectSpace" provenance-run.log | tail -8 || true
 
       - name: Upload evidence
         if: always()
