@@ -356,32 +356,42 @@ RSpec.describe "absorbed-source release reaches the engine (#1557)" do
   # tells "released" apart from "parked on a per-thread cache". macOS:
   # malloc_zone_statistics(NULL, &st).size_in_use. glibc on x86_64:
   # mallinfo2() (its struct comes back through the caller's pointer on
-  # that ABI). Anywhere else the reading is nil and the specs skip.
+  # that ABI). Anywhere else — musl has no mallinfo2, aarch64 passes the
+  # result register elsewhere — the reading is nil and the specs skip.
   module AllocatorStats
     extend ::FFI::Library
     ffi_lib ::FFI::Library::LIBC
 
-    if RUBY_PLATFORM.include?("darwin")
-      attach_function :malloc_zone_statistics, %i[pointer pointer], :void
+    class << self
+      attr_accessor :reader
+    end
 
-      def self.bytes_in_use
+    def self.bytes_in_use
+      reader&.call
+    end
+  end
+
+  begin
+    if RUBY_PLATFORM.include?("darwin")
+      AllocatorStats.attach_function :malloc_zone_statistics,
+                                     %i[pointer pointer], :void
+      AllocatorStats.reader = lambda do
         # struct malloc_statistics_t: unsigned blocks_in_use; size_t size_in_use
         buf = ::FFI::MemoryPointer.new(:uint8, 32)
-        malloc_zone_statistics(nil, buf)
+        AllocatorStats.malloc_zone_statistics(nil, buf)
         buf.get_uint64(8)
       end
     elsif RUBY_PLATFORM.include?("linux") &&
           RbConfig::CONFIG["host_cpu"] == "x86_64"
-      attach_function :mallinfo2, [:pointer], :void
-
-      def self.bytes_in_use
+      AllocatorStats.attach_function :mallinfo2, [:pointer], :void
+      AllocatorStats.reader = lambda do
         buf = ::FFI::MemoryPointer.new(:uint8, 80)
-        mallinfo2(buf)
+        AllocatorStats.mallinfo2(buf)
         buf.get_uint64(56) # uordblks: the eighth size_t field
       end
-    else
-      def self.bytes_in_use = nil
     end
+  rescue ::FFI::NotFoundError
+    AllocatorStats.reader = nil
   end
 
   def absorb_cycle(order)
