@@ -30,7 +30,7 @@ on:
       runs:
         description: suite runs per cell
         type: string
-        default: "6"
+        default: "8"
       perturbs:
         description: comma-separated MALLOC_PERTURB_ probes ("none" is the faithful cell)
         type: string
@@ -38,7 +38,7 @@ on:
       cells:
         description: parallel cells per probe
         type: string
-        default: "3"
+        default: "4"
 
 permissions:
   contents: read
@@ -61,9 +61,9 @@ jobs:
         run: |
           {
             echo "leptris=${{ inputs.leptris || '1.9.463.0' }}"
-            echo "runs=${{ inputs.runs || '6' }}"
+            echo "runs=${{ inputs.runs || '8' }}"
             echo "perturbs=$(printf '%s' '${{ inputs.perturbs || 'none,6' }}' | jq -Rc 'split(",")')"
-            echo "cells=$(seq 1 '${{ inputs.cells || '3' }}' | jq -s -c '.')"
+            echo "cells=$(seq 1 '${{ inputs.cells || '4' }}' | jq -s -c '.')"
           } >> "$GITHUB_OUTPUT"
 
   exit-free:
@@ -131,21 +131,29 @@ jobs:
               -ex 'echo \n=== NATIVE BACKTRACE ===\n' \
               -ex 'bt 80' \
               --args ruby "$BUNDLE_BIN" exec rspec > "run-$i.log" 2>&1 || true
-            if grep -q "SIGABRT\|double free\|corrupt\|SIGSEGV\|SIGBUS" "run-$i.log"; then
+            # glibc's own diagnostics and gdb's signal stop — never the
+            # suite's wording (its example names say "corrupt").
+            sig='Program received signal\|double free or corruption\|double free detected\|free(): \|malloc(): \|realloc(): \|munmap_chunk(): \|corrupted size vs\|corrupted double-linked\|Aborted (core dumped)'
+            if grep -q "$sig" "run-$i.log"; then
               echo "REPRODUCED on run $i"
               {
                 echo "## REPRODUCED on run $i (perturb=$PERTURB, cell $CELL)"
                 echo
                 echo '```'
-                grep -n "examples,\|double free\|corrupt\|Program received\|Aborted" "run-$i.log" | tail -12
+                grep -n "examples,\|Program received\|$sig" "run-$i.log" | tail -14
                 echo '```'
               } >> "$GITHUB_STEP_SUMMARY"
-              grep -n "examples,\|double free\|corrupt\|Program received\|Aborted" "run-$i.log" | tail -12
+              grep -n "examples,\|Program received\|$sig" "run-$i.log" | tail -14
               sed -n '/=== NATIVE BACKTRACE ===/,$p' "run-$i.log" | head -140
               hit=1
               break
             fi
-            grep "examples," "run-$i.log" | tail -1
+            if grep -q "exited with code" "run-$i.log"; then
+              echo "run $i: the suite exited non-zero (a spec failure, not an abort)"
+              grep -n "examples,\|exited with code" "run-$i.log" | tail -3
+              continue
+            fi
+            grep "examples,\|exited normally" "run-$i.log" | tail -2
           done
           if [ "$hit" = 0 ]; then
             echo "## not reproduced: $RUNS clean runs (perturb=$PERTURB, cell $CELL)" >> "$GITHUB_STEP_SUMMARY"
