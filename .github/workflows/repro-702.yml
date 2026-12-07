@@ -494,7 +494,7 @@ jobs:
           set -o pipefail
           cat > trace_wmap.rb <<'RB'
           require "objspace"
-          ObjectSpace.trace_object_allocations
+          ObjectSpace.trace_object_allocations_start
           at_exit do
             dump = lambda do |klass, label|
               counts = Hash.new(0)
