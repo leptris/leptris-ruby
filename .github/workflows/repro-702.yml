@@ -120,6 +120,7 @@ jobs:
           CELL: ${{ matrix.cell }}
         run: |
           hit=0
+          BUNDLE_BIN="$(command -v bundle)"
           if [ "$PERTURB" != "none" ]; then export MALLOC_PERTURB_="$PERTURB"; fi
           for i in $(seq 1 "$RUNS"); do
             echo "--- run $i (MALLOC_PERTURB_=${MALLOC_PERTURB_-unset}, cell $CELL)"
@@ -129,7 +130,7 @@ jobs:
               -ex run \
               -ex 'echo \n=== NATIVE BACKTRACE ===\n' \
               -ex 'bt 80' \
-              --args bundle exec rspec > "run-$i.log" 2>&1
+              --args ruby "$BUNDLE_BIN" exec rspec > "run-$i.log" 2>&1 || true
             if grep -q "SIGABRT\|double free\|corrupt\|SIGSEGV\|SIGBUS" "run-$i.log"; then
               echo "REPRODUCED on run $i"
               {
