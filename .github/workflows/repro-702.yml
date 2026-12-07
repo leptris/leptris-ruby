@@ -51,6 +51,18 @@ on:
         description: engine tag for the AddressSanitizer build
         type: string
         default: "v1.9.463"
+      wmap_count:
+        description: bare-control WeakMaps created ("" keeps 2000)
+        type: string
+        default: "2000"
+      wmap_entries:
+        description: entries per bare-control WeakMap
+        type: string
+        default: "8"
+      wmap_runs:
+        description: bare-control executions per probe
+        type: string
+        default: "30"
 
 permissions:
   contents: read
@@ -329,6 +341,212 @@ jobs:
           name: repro-702-perturb-${{ matrix.perturb }}-cell-${{ matrix.cell }}
           path: |
             lutaml-model/run-*.log
+            lutaml-model/versions.log
+            lutaml-model/bundle.log
+          retention-days: 14
+
+  # Control experiment: the reported backtrace frees a WeakMap table
+  # inside Ruby's own exit finalization. Run BARE Ruby 3.3 — no gems,
+  # no leptris, no bundle — doing nothing but WeakMap churn, under the
+  # same perturbed allocator. An abort here convicts Ruby 3.3 itself;
+  # a clean run here means the WeakMap population (or something beside
+  # it) in the real workload matters, and the provenance job names it.
+  weakmap-bare:
+    name: weakmap-bare (perturb=${{ matrix.perturb }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        perturb: ${{ fromJson(needs.prepare.outputs.perturbs) }}
+    steps:
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: false
+
+      - name: Churn bare WeakMaps under the probe until the abort reproduces
+        env:
+          COUNT: ${{ inputs.wmap_count || '2000' }}
+          ENTRIES: ${{ inputs.wmap_entries || '8' }}
+          RUNS: ${{ inputs.wmap_runs || '30' }}
+          PERTURB: ${{ matrix.perturb }}
+        run: |
+          set -o pipefail
+          cat > bare-weakmap.rb <<'RB'
+          count = ARGV[0].to_i
+          entries = ARGV[1].to_i
+          maps = []
+          count.times do |i|
+            m = ObjectSpace::WeakMap.new
+            entries.times { m[Object.new] = Object.new }
+            maps << m if (i % 7).zero?
+          end
+          GC.start(full_mark: true, immediate_sweep: true)
+          puts "kept #{maps.size} weakmaps (#{maps.size * entries} entries) alive to exit"
+          RB
+          RUBY_BIN="$(command -v ruby)"
+          ruby -v
+          if [ "$PERTURB" != "none" ]; then export MALLOC_PERTURB_="$PERTURB"; fi
+          hit=0
+          for i in $(seq 1 "$RUNS"); do
+            echo "--- bare run $i (MALLOC_PERTURB_=${MALLOC_PERTURB_-unset})"
+            gdb -q -batch \
+              -ex 'set pagination off' \
+              -ex 'set confirm off' \
+              -ex run \
+              -ex 'echo \n=== NATIVE BACKTRACE ===\n' \
+              -ex 'bt 80' \
+              --args "$RUBY_BIN" bare-weakmap.rb "$COUNT" "$ENTRIES" > "bare-$i.log" 2>&1 || true
+            sig='Program received signal\|double free or corruption\|double free detected\|free(): \|malloc(): \|realloc(): \|munmap_chunk(): \|corrupted size vs\|corrupted double-linked\|Aborted (core dumped)'
+            if grep -q "$sig" "bare-$i.log"; then
+              echo "BARE RUBY REPRODUCED on run $i — stock Ruby 3.3, no gems involved"
+              {
+                echo "## bare WeakMap control REPRODUCED on run $i (perturb=$PERTURB)"
+                echo
+                echo '```'
+                grep -n "kept \|Program received\|$sig" "bare-$i.log" | tail -10
+                echo '```'
+                echo
+                echo '```'
+                sed -n '/=== NATIVE BACKTRACE ===/,$p' "bare-$i.log" | head -60
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              sed -n '/=== NATIVE BACKTRACE ===/,$p' "bare-$i.log" | head -60
+              hit=1
+              break
+            fi
+            grep "kept \|exited normally" "bare-$i.log" | tail -1
+          done
+          if [ "$hit" = 0 ]; then
+            echo "## bare control clean: $RUNS runs (perturb=$PERTURB)" >> "$GITHUB_STEP_SUMMARY"
+            echo "NOT reproduced in $RUNS bare runs"
+          else
+            echo "BARE RUBY 3.3 WEAKMAP ABORT REPRODUCED — this job is red by design"
+            exit 1
+          fi
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: repro-702-bare-perturb-${{ matrix.perturb }}
+          path: bare-*.log
+          retention-days: 14
+
+  # Provenance: which allocation site creates the WeakMap objects that
+  # are alive at process exit in the reported cell? Tracing is enabled
+  # before anything loads; the dump runs in an at_exit hook registered
+  # BEFORE rspec's (so it fires after rspec's, while every suite-made
+  # object still exists — finalization has not started yet).
+  weakmap-provenance:
+    name: weakmap provenance (${{ needs.prepare.outputs.leptris }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Check out lutaml-model at the reported commit
+        uses: actions/checkout@v6
+        with:
+          repository: lutaml/lutaml-model
+          ref: fd9518028cf89185540449887117d654dc82b062
+          path: lutaml-model
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: false
+
+      - name: Pin leptris and install the bundle
+        working-directory: lutaml-model
+        env:
+          LEPTRIS: ${{ needs.prepare.outputs.leptris }}
+          MOXML: ${{ needs.prepare.outputs.moxml }}
+        run: |
+          set -o pipefail
+          ruby -e '
+            leptris = %(gem "leptris", "#{ENV.fetch("LEPTRIS")}")
+            src = File.read("Gemfile")
+            out = src.sub(/^gem "leptris",.*$/, leptris)
+            abort "no leptris line in the Gemfile" if out == src
+            moxml = ENV["MOXML"].to_s
+            out = out.rstrip + "\n" + %(gem "moxml", "#{moxml}") + "\n" unless moxml.empty?
+            File.write("Gemfile", out)
+            puts out.lines.grep(/gem "(leptris|moxml)"/)
+          '
+          bundle install --jobs 4 --retry 3 2>&1 | tee bundle.log | tail -25
+          bundle exec ruby -e '
+            require "leptris"
+            puts "ruby #{RUBY_VERSION} leptris #{Leptris::VERSION} moxml #{Gem.loaded_specs.fetch("moxml").version}"
+          ' | tee versions.log
+
+      - name: Run the suite with allocation tracing; dump live WeakMaps at exit
+        working-directory: lutaml-model
+        run: |
+          set -o pipefail
+          cat > trace_wmap.rb <<'RB'
+          require "objspace"
+          ObjectSpace.trace_object_allocations
+          at_exit do
+            dump = lambda do |klass, label|
+              counts = Hash.new(0)
+              ObjectSpace.each_object(klass) do |wm|
+                f = ObjectSpace.allocation_sourcefile(wm) || "?"
+                l = ObjectSpace.allocation_sourceline(wm)
+                m = ObjectSpace.allocation_method(wm)
+                site = "#{f}:#{l}"
+                site += " (#{m})" unless m.to_s.empty?
+                counts[site] += 1
+              end
+              total = counts.values.sum
+              puts "== live #{label} at exit: #{total}"
+              counts.sort_by { |_, n| -n }.first(40).each do |site, n|
+                puts format("%7d  %s", n, site)
+              end
+              counts
+            end
+            File.open("weakmap-provenance.txt", "w") do |io|
+              $stdout = io
+              dump.call(ObjectSpace::WeakMap, "ObjectSpace::WeakMap")
+              dump.call(ObjectSpace::WeakKeyMap, "ObjectSpace::WeakKeyMap")
+              $stdout = STDOUT
+            end
+            puts File.read("weakmap-provenance.txt")
+          end
+          RB
+          BUNDLE_BIN="$(command -v bundle)"
+          gdb -q -batch \
+            -ex 'set pagination off' \
+            -ex 'set confirm off' \
+            -ex run \
+            -ex 'echo \n=== NATIVE BACKTRACE ===\n' \
+            -ex 'bt 80' \
+            --args ruby -r./trace_wmap "$BUNDLE_BIN" exec rspec --order defined > provenance-run.log 2>&1 || true
+          sig='Program received signal\|double free or corruption\|double free detected\|free(): \|malloc(): \|realloc(): \|munmap_chunk(): \|corrupted size vs\|corrupted double-linked\|Aborted (core dumped)'
+          if grep -q "$sig" provenance-run.log; then
+            echo "## the traced run itself aborted (bonus evidence)" >> "$GITHUB_STEP_SUMMARY"
+            sed -n '/=== NATIVE BACKTRACE ===/,$p' provenance-run.log | head -60
+          fi
+          if [ ! -s weakmap-provenance.txt ]; then
+            echo "the at_exit dump did not run; tail of the log:"
+            tail -40 provenance-run.log
+            exit 1
+          fi
+          echo "## WeakMap provenance (live at exit, ${{ needs.prepare.outputs.leptris }})" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat weakmap-provenance.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -n "examples,\|live ObjectSpace" provenance-run.log | tail -8
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: repro-702-provenance
+          path: |
+            lutaml-model/weakmap-provenance.txt
+            lutaml-model/provenance-run.log
             lutaml-model/versions.log
             lutaml-model/bundle.log
           retention-days: 14
