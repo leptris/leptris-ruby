@@ -1,0 +1,158 @@
+name: repro-702
+
+# leptris-ruby#702: lutaml-model's CI aborted at process exit on
+# ubuntu-latest / Ruby 3.3 (glibc "double free or corruption (!prev)",
+# exit 134) after a green 7677-example run; the re-run of the same job
+# passed and the runner kept no core. This harness reruns the exact
+# cell shape (lutaml-model at the reported commit, setup-ruby 3.3,
+# `bundle exec rspec` reading its own .rspec) under gdb in a loop, so
+# the next abort leaves a native backtrace.
+#
+# Two probe sets:
+#   perturb=none  the faithful cell
+#   perturb=6     MALLOC_PERTURB_=6: freed memory reads back as byte
+#                 0x06 == LEPTRIS_NODE_ATTRIBUTE, so a dispose of an
+#                 already-destroyed synthetic node parks a dead pointer
+#                 and the ring eviction faults into glibc with a stack
+#
+# A red job means the abort REPRODUCED and the backtrace is in the log
+# and the artifact; a green job means N clean runs (not reproduced).
+
+on:
+  push:
+    branches: ["repro/702/**"]
+  workflow_dispatch:
+    inputs:
+      leptris:
+        description: leptris gem version under test
+        type: string
+        default: "1.9.463.0"
+      runs:
+        description: suite runs per cell
+        type: string
+        default: "6"
+      perturbs:
+        description: comma-separated MALLOC_PERTURB_ probes ("none" is the faithful cell)
+        type: string
+        default: "none,6"
+      cells:
+        description: parallel cells per probe
+        type: string
+        default: "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repro-702-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      leptris: ${{ steps.cfg.outputs.leptris }}
+      runs: ${{ steps.cfg.outputs.runs }}
+      perturbs: ${{ steps.cfg.outputs.perturbs }}
+      cells: ${{ steps.cfg.outputs.cells }}
+    steps:
+      - id: cfg
+        run: |
+          {
+            echo "leptris=${{ inputs.leptris || '1.9.463.0' }}"
+            echo "runs=${{ inputs.runs || '6' }}"
+            echo "perturbs=$(printf '%s' '${{ inputs.perturbs || 'none,6' }}' | jq -Rc 'split(",")')"
+            echo "cells=$(seq 1 '${{ inputs.cells || '3' }}' | jq -s -c '.')"
+          } >> "$GITHUB_OUTPUT"
+
+  exit-free:
+    name: exit-free (${{ needs.prepare.outputs.leptris }}, perturb=${{ matrix.perturb }}, cell ${{ matrix.cell }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        perturb: ${{ fromJson(needs.prepare.outputs.perturbs) }}
+        cell: ${{ fromJson(needs.prepare.outputs.cells) }}
+    steps:
+      - name: Install gdb
+        run: sudo apt-get update -q && sudo apt-get install -yq gdb
+
+      - name: Check out lutaml-model at the reported commit
+        uses: actions/checkout@v6
+        with:
+          repository: lutaml/lutaml-model
+          ref: fd9518028cf89185540449887117d654dc82b062
+          path: lutaml-model
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: false
+
+      - name: Pin leptris and install the bundle
+        working-directory: lutaml-model
+        run: |
+          set -o pipefail
+          printf 'eval_gemfile "Gemfile"\ngem "leptris", "%s"\n' "${{ needs.prepare.outputs.leptris }}" > Gemfile.leptris
+          BUNDLE_GEMFILE="$PWD/Gemfile.leptris" bundle install --jobs 4 --retry 3 2>&1 | tee bundle.log | tail -4
+          BUNDLE_GEMFILE="$PWD/Gemfile.leptris" bundle exec ruby -e '
+            require "leptris"
+            puts "ruby #{RUBY_VERSION} leptris #{Leptris::VERSION} moxml #{Gem.loaded_specs.fetch("moxml").version} native=#{Leptris::XML::NATIVE_FAST}"
+          ' | tee versions.log
+
+      - name: Run the suite under gdb until the abort reproduces
+        working-directory: lutaml-model
+        env:
+          BUNDLE_GEMFILE: ${{ github.workspace }}/lutaml-model/Gemfile.leptris
+          RUNS: ${{ needs.prepare.outputs.runs }}
+          PERTURB: ${{ matrix.perturb }}
+          CELL: ${{ matrix.cell }}
+        run: |
+          hit=0
+          if [ "$PERTURB" != "none" ]; then export MALLOC_PERTURB_="$PERTURB"; fi
+          for i in $(seq 1 "$RUNS"); do
+            echo "--- run $i (MALLOC_PERTURB_=${MALLOC_PERTURB_-unset}, cell $CELL)"
+            gdb -q -batch \
+              -ex 'set pagination off' \
+              -ex 'set confirm off' \
+              -ex run \
+              -ex 'echo \n=== NATIVE BACKTRACE ===\n' \
+              -ex 'bt 80' \
+              --args bundle exec rspec > "run-$i.log" 2>&1
+            if grep -q "SIGABRT\|double free\|corrupt\|SIGSEGV\|SIGBUS" "run-$i.log"; then
+              echo "REPRODUCED on run $i"
+              {
+                echo "## REPRODUCED on run $i (perturb=$PERTURB, cell $CELL)"
+                echo
+                echo '```'
+                grep -n "examples,\|double free\|corrupt\|Program received\|Aborted" "run-$i.log" | tail -12
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              grep -n "examples,\|double free\|corrupt\|Program received\|Aborted" "run-$i.log" | tail -12
+              sed -n '/=== NATIVE BACKTRACE ===/,$p' "run-$i.log" | head -140
+              hit=1
+              break
+            fi
+            grep "examples," "run-$i.log" | tail -1
+          done
+          if [ "$hit" = 0 ]; then
+            echo "## not reproduced: $RUNS clean runs (perturb=$PERTURB, cell $CELL)" >> "$GITHUB_STEP_SUMMARY"
+            echo "NOT reproduced in $RUNS runs"
+          else
+            echo "ABORT REPRODUCED — this job is red by design; see the log / artifact"
+            exit 1
+          fi
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: repro-702-perturb-${{ matrix.perturb }}-cell-${{ matrix.cell }}
+          path: |
+            lutaml-model/run-*.log
+            lutaml-model/versions.log
+            lutaml-model/bundle.log
+          retention-days: 14
