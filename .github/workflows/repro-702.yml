@@ -111,7 +111,7 @@ jobs:
         run: |
           set -o pipefail
           cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DBUILD_SHARED_LIBS=ON -DLEPTRIS_BUILD_STATIC=OFF -DBUILD_TESTING=OFF \
+            -DLEPTRIS_BUILD_SHARED=ON -DLEPTRIS_BUILD_STATIC=OFF -DBUILD_TESTING=OFF \
             -DLEPTRIS_BUILD_CLI=OFF -DLEPTRIS_ENABLE_UTF8PROC=OFF \
             -DLEPTRIS_ENABLE_ICONV=OFF \
             -DCMAKE_C_COMPILER=gcc \
