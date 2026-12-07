@@ -43,6 +43,14 @@ on:
         description: parallel cells per probe
         type: string
         default: "4"
+      asan:
+        description: also run the suite against an AddressSanitizer build of the engine
+        type: boolean
+        default: false
+      engine_tag:
+        description: engine tag for the AddressSanitizer build
+        type: string
+        default: "v1.9.463"
 
 permissions:
   contents: read
@@ -71,6 +79,146 @@ jobs:
             echo "perturbs=$(printf '%s' '${{ inputs.perturbs || 'none,6' }}' | jq -Rc 'split(",")')"
             echo "cells=$(seq 1 '${{ inputs.cells || '4' }}' | jq -s -c '.')"
           } >> "$GITHUB_OUTPUT"
+
+  # Does the real workload perform the exit-time use-after-free at all
+  # (leptris/leptris#2323: a result released after its document reads
+  # the document's nodes)? Run the suite against an AddressSanitizer
+  # build of the engine, preloaded into an uninstrumented Ruby: the
+  # library's reads are checked and malloc/free are intercepted
+  # process-wide. A report at process exit is the answer.
+  asan-exit:
+    name: asan-exit (cell ${{ matrix.cell }})
+    if: github.event_name == 'workflow_dispatch' && inputs.asan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [1, 2]
+    steps:
+      - name: Install gdb
+        run: sudo apt-get update -q && sudo apt-get install -yq gdb
+
+      - name: Check out the engine at the tag under test
+        uses: actions/checkout@v6
+        with:
+          repository: leptris/leptris
+          ref: ${{ inputs.engine_tag || 'v1.9.463' }}
+          path: engine
+
+      - name: Build the engine with AddressSanitizer
+        working-directory: engine
+        run: |
+          set -o pipefail
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DBUILD_SHARED_LIBS=ON -DLEPTRIS_BUILD_STATIC=OFF -DBUILD_TESTING=OFF \
+            -DLEPTRIS_BUILD_CLI=OFF -DLEPTRIS_ENABLE_UTF8PROC=OFF \
+            -DLEPTRIS_ENABLE_ICONV=OFF \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address" 2>&1 | tail -3
+          cmake --build build -j4 2>&1 | tail -3
+          LIB="$(find build -name 'liblibleptris.so*' -type f | head -1)"
+          echo "engine lib: $LIB"
+          test -n "$LIB"
+          echo "ENGINE_LIB=$PWD/$LIB" >> "$GITHUB_ENV"
+          ASAN_RT="$(gcc -print-file-name=libasan.so)"
+          echo "asan runtime: $ASAN_RT"
+          test -f "$ASAN_RT"
+          echo "ASAN_RT=$ASAN_RT" >> "$GITHUB_ENV"
+
+      - name: Check out lutaml-model at the reported commit
+        uses: actions/checkout@v6
+        with:
+          repository: lutaml/lutaml-model
+          ref: fd9518028cf89185540449887117d654dc82b062
+          path: lutaml-model
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: false
+
+      - name: Pin leptris and moxml and install the bundle
+        working-directory: lutaml-model
+        env:
+          LEPTRIS: ${{ inputs.leptris || '1.9.462.0' }}
+          MOXML: ${{ inputs.moxml || '0.6.37' }}
+        run: |
+          set -o pipefail
+          ruby -e '
+            leptris = %(gem "leptris", "#{ENV.fetch("LEPTRIS")}")
+            src = File.read("Gemfile")
+            out = src.sub(/^gem "leptris",.*$/, leptris)
+            abort "no leptris line in the Gemfile" if out == src
+            moxml = ENV["MOXML"].to_s
+            out = out.rstrip + "\n" + %(gem "moxml", "#{moxml}") + "\n" unless moxml.empty?
+            File.write("Gemfile", out)
+            puts out.lines.grep(/gem "(leptris|moxml)"/)
+          '
+          bundle install --jobs 4 --retry 3 2>&1 | tee bundle.log | tail -25
+
+      - name: Prove the instrumented engine is the one loaded
+        working-directory: lutaml-model
+        run: |
+          set -o pipefail
+          LD_PRELOAD="$ASAN_RT" ASAN_OPTIONS=detect_leaks=0 \
+            LEPTRIS_LIB_PATH="$ENGINE_LIB" \
+            bundle exec ruby -e '
+              require "leptris"
+              puts "leptris #{Leptris::VERSION} moxml #{Gem.loaded_specs.fetch("moxml").version}"
+              lib = File.read("/proc/self/maps").scan(/\S*libleptris\S*/).uniq
+              puts "loaded: #{lib.inspect}"
+              abort "the ASAN engine was not loaded" unless lib.any? { |l| l.include?("/engine/build/") }
+              puts "ASAN engine LOADED"
+            ' 2>&1 | tee versions.log
+
+      - name: Run the suite under the instrumented engine
+        working-directory: lutaml-model
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          hit=0
+          for i in 1 2; do
+            echo "--- asan run $i (cell $CELL)"
+            LD_PRELOAD="$ASAN_RT" \
+              ASAN_OPTIONS=detect_leaks=0:quarantine_size_mb=256:malloc_context_size=30:allocator_may_return_null=1 \
+              LEPTRIS_LIB_PATH="$ENGINE_LIB" \
+              bundle exec rspec > "asan-run-$i.log" 2>&1
+            echo "exit $?"
+            if grep -q "ERROR: AddressSanitizer" "asan-run-$i.log"; then
+              echo "USE-AFTER-FREE in the workload on run $i"
+              {
+                echo "## AddressSanitizer report on run $i (cell $CELL)"
+                echo
+                echo '```'
+                sed -n '/ERROR: AddressSanitizer/,$p' "asan-run-$i.log" | head -90
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              sed -n '/ERROR: AddressSanitizer/,$p' "asan-run-$i.log" | head -110
+              hit=1
+              break
+            fi
+            grep "examples,\|exited" "asan-run-$i.log" | tail -2
+          done
+          if [ "$hit" = 0 ]; then
+            echo "## no AddressSanitizer report (cell $CELL)" >> "$GITHUB_STEP_SUMMARY"
+            echo "NO AddressSanitizer report"
+          else
+            echo "USE-AFTER-FREE REPRODUCED — this job is red by design; see the log / artifact"
+            exit 1
+          fi
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: repro-702-asan-cell-${{ matrix.cell }}
+          path: |
+            lutaml-model/asan-run-*.log
+            lutaml-model/versions.log
+            lutaml-model/bundle.log
+          retention-days: 14
 
   exit-free:
     name: exit-free (${{ needs.prepare.outputs.leptris }}, perturb=${{ matrix.perturb }}, cell ${{ matrix.cell }})
