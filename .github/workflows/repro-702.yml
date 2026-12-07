@@ -94,11 +94,20 @@ jobs:
 
       - name: Pin leptris and install the bundle
         working-directory: lutaml-model
+        env:
+          LEPTRIS: ${{ needs.prepare.outputs.leptris }}
         run: |
           set -o pipefail
-          printf 'eval_gemfile "Gemfile"\ngem "leptris", "%s"\n' "${{ needs.prepare.outputs.leptris }}" > Gemfile.leptris
-          BUNDLE_GEMFILE="$PWD/Gemfile.leptris" bundle install --jobs 4 --retry 3 2>&1 | tee bundle.log | tail -4
-          BUNDLE_GEMFILE="$PWD/Gemfile.leptris" bundle exec ruby -e '
+          ruby -e '
+            pin = %(gem "leptris", "#{ENV.fetch("LEPTRIS")}")
+            src = File.read("Gemfile")
+            out = src.sub(/^gem "leptris",.*$/, pin)
+            abort "no leptris line in the Gemfile" if out == src
+            File.write("Gemfile", out)
+            puts out.lines.grep(/gem "leptris"/)
+          '
+          bundle install --jobs 4 --retry 3 2>&1 | tee bundle.log | tail -25
+          bundle exec ruby -e '
             require "leptris"
             puts "ruby #{RUBY_VERSION} leptris #{Leptris::VERSION} moxml #{Gem.loaded_specs.fetch("moxml").version} native=#{Leptris::XML::NATIVE_FAST}"
           ' | tee versions.log
@@ -106,7 +115,6 @@ jobs:
       - name: Run the suite under gdb until the abort reproduces
         working-directory: lutaml-model
         env:
-          BUNDLE_GEMFILE: ${{ github.workspace }}/lutaml-model/Gemfile.leptris
           RUNS: ${{ needs.prepare.outputs.runs }}
           PERTURB: ${{ matrix.perturb }}
           CELL: ${{ matrix.cell }}
