@@ -336,6 +336,95 @@ RSpec.describe "absorbed-source release ordering (#1557)" do
   end
 end
 
+# The #1557 contract has a second half the ordering specs above cannot
+# see: the holder's free IS a release. When an absorbed source's free
+# never reaches the engine, its handle count stays at one, the
+# absorber's free always defers, and nothing ever releases the source —
+# its document, pool and buffer stay allocated for the life of the
+# process. The engine's own C specs gate absorb live-set; this gates the
+# binding's release path, in every order the GC and a consumer can pick.
+RSpec.describe "absorbed-source release reaches the engine (#1557)" do
+  FRAG = "<s>" \
+         + (1..400).map { |i| %(<item id="i#{i}">value #{i} text</item>) }.join \
+         + "</s>"
+  CYCLES = 40
+  # A released cycle parks at most a bounded cache entry; an unreleased
+  # one keeps ~1.5 MB (measured 59 MB over 40 cycles on 1.9.463.0).
+  BOUND = 24 * 1024 * 1024
+
+  # Bytes the allocator holds in use for this process — the reading that
+  # tells "released" apart from "parked on a per-thread cache". macOS:
+  # malloc_zone_statistics(NULL, &st).size_in_use. glibc on x86_64:
+  # mallinfo2() (its struct comes back through the caller's pointer on
+  # that ABI). Anywhere else the reading is nil and the specs skip.
+  module AllocatorStats
+    extend ::FFI::Library
+    ffi_lib ::FFI::Library::LIBC
+
+    if RUBY_PLATFORM.include?("darwin")
+      attach_function :malloc_zone_statistics, %i[pointer pointer], :void
+
+      def self.bytes_in_use
+        # struct malloc_statistics_t: unsigned blocks_in_use; size_t size_in_use
+        buf = ::FFI::MemoryPointer.new(:uint8, 32)
+        malloc_zone_statistics(nil, buf)
+        buf.get_uint64(8)
+      end
+    elsif RUBY_PLATFORM.include?("linux") &&
+          RbConfig::CONFIG["host_cpu"] == "x86_64"
+      attach_function :mallinfo2, [:pointer], :void
+
+      def self.bytes_in_use
+        buf = ::FFI::MemoryPointer.new(:uint8, 80)
+        mallinfo2(buf)
+        buf.get_uint64(56) # uordblks: the eighth size_t field
+      end
+    else
+      def self.bytes_in_use = nil
+    end
+  end
+
+  def absorb_cycle(order)
+    doc = Leptris::XML::Document.parse("<r/>")
+    scratch = Leptris::XML::Document.parse(FRAG)
+    doc.absorb(scratch)
+    doc.root.add_child(scratch.root.element_children.first)
+    case order
+    when :holder_first
+      scratch.free
+      doc.free
+    when :anchor_first
+      doc.free
+      scratch.free
+    when :gc
+      [doc, scratch] # both dropped — the GC pass releases them
+    end
+  end
+
+  def expect_source_released(order)
+    skip "no allocator in-use reading on #{RUBY_PLATFORM}" unless AllocatorStats.bytes_in_use
+    3.times { absorb_cycle(order) } # the per-thread caches park here first
+    2.times { GC.start }
+    before = AllocatorStats.bytes_in_use
+    CYCLES.times { absorb_cycle(order) }
+    2.times { GC.start }
+    grown = AllocatorStats.bytes_in_use - before
+    expect(grown).to be < BOUND
+  end
+
+  it "releases the source when its handle is freed before the absorber" do
+    expect_source_released(:holder_first)
+  end
+
+  it "releases the source when the absorber is freed first" do
+    expect_source_released(:anchor_first)
+  end
+
+  it "releases both when neither is freed explicitly" do
+    expect_source_released(:gc)
+  end
+end
+
 # leptris#1636: a consumer that re-parents its WRAPPER to the target
 # document before attaching (moxml's merge bookkeeping) leaves the
 # wrapper claiming a document whose pool does not own the C node.

@@ -2,6 +2,21 @@
 
 ### Fixed
 
+- **An absorbed source document is released again (leptris-ruby#704).**
+  `Document#free`, the native handle's dfree and the no-native
+  finalizer all skipped the engine for an absorbed source (the #386
+  mitigation). Since engine 1.9.313 (#1557) that call is the release:
+  while the absorber lives it drops the handle, and once the absorber
+  died first the engine deferred the real release to it. With the call
+  skipped the handle count stayed at one, the absorber's free always
+  deferred, and the source's document, pool and buffer stayed
+  allocated for the life of the process — about 1.5 MB per `absorb`
+  (59 MB over 40 cycles, in both release orders and at GC; the engine
+  is flat in both orders). `absorb`'s contract is unchanged: the
+  source's `#free` frees no memory while its absorber lives. Gated by
+  three specs that read the allocator's in-use bytes (macOS
+  `malloc_zone_statistics`, glibc `mallinfo2`); the #386
+  exit-finalization specs stay as the double-free guard.
 - **`Document.parse` rides the strict native fast path for every
   caller; `recover: true` (the Nokogiri-parity default) is the
   fallback (leptris-ruby#697).** The recover lane was the whole
