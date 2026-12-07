@@ -26,7 +26,11 @@ on:
       leptris:
         description: leptris gem version under test
         type: string
-        default: "1.9.463.0"
+        default: "1.9.462.0"
+      moxml:
+        description: moxml pin ("" resolves the latest)
+        type: string
+        default: "0.6.37"
       runs:
         description: suite runs per cell
         type: string
@@ -53,6 +57,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       leptris: ${{ steps.cfg.outputs.leptris }}
+      moxml: ${{ steps.cfg.outputs.moxml }}
       runs: ${{ steps.cfg.outputs.runs }}
       perturbs: ${{ steps.cfg.outputs.perturbs }}
       cells: ${{ steps.cfg.outputs.cells }}
@@ -60,7 +65,8 @@ jobs:
       - id: cfg
         run: |
           {
-            echo "leptris=${{ inputs.leptris || '1.9.463.0' }}"
+            echo "leptris=${{ inputs.leptris || '1.9.462.0' }}"
+            echo "moxml=${{ inputs.moxml || '0.6.37' }}"
             echo "runs=${{ inputs.runs || '8' }}"
             echo "perturbs=$(printf '%s' '${{ inputs.perturbs || 'none,6' }}' | jq -Rc 'split(",")')"
             echo "cells=$(seq 1 '${{ inputs.cells || '4' }}' | jq -s -c '.')"
@@ -96,15 +102,20 @@ jobs:
         working-directory: lutaml-model
         env:
           LEPTRIS: ${{ needs.prepare.outputs.leptris }}
+          MOXML: ${{ needs.prepare.outputs.moxml }}
         run: |
           set -o pipefail
+          # The reported job ran these two versions; the Gemfile carries
+          # leptris on its own line and moxml only through the gemspec.
           ruby -e '
-            pin = %(gem "leptris", "#{ENV.fetch("LEPTRIS")}")
+            leptris = %(gem "leptris", "#{ENV.fetch("LEPTRIS")}")
             src = File.read("Gemfile")
-            out = src.sub(/^gem "leptris",.*$/, pin)
+            out = src.sub(/^gem "leptris",.*$/, leptris)
             abort "no leptris line in the Gemfile" if out == src
+            moxml = ENV["MOXML"].to_s
+            out = out.rstrip + "\n" + %(gem "moxml", "#{moxml}") + "\n" unless moxml.empty?
             File.write("Gemfile", out)
-            puts out.lines.grep(/gem "leptris"/)
+            puts out.lines.grep(/gem "(leptris|moxml)"/)
           '
           bundle install --jobs 4 --retry 3 2>&1 | tee bundle.log | tail -25
           bundle exec ruby -e '
