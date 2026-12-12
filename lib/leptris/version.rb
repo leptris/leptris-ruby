@@ -1,5 +1,5 @@
 # frozen_string_literal: true
 
 module Leptris
-  VERSION = "1.9.468.0"
+  VERSION = "1.9.469.0"
 end
