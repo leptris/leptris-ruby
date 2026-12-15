@@ -1120,6 +1120,10 @@ attach_function :leptris_parse_string,
         [:leptris_xpath_result, :size_t], UTF8_STRING
       attach_function :leptris_xpath_result_node_value,
         [:leptris_xpath_result, :size_t], UTF8_STRING
+      # 1.9.470: the owner element of a synthetic attribute/namespace
+      # result node — the anchor prefix resolution needs (moxml#679).
+      attach_function :leptris_xpath_result_node_owner,
+        [:leptris_xpath_result, :size_t], :leptris_element
       # Document-scoped custom XPath functions. The callback receives
       # (const char* const* args, int argc, void* user_data) and returns
       # a heap string the library frees.
