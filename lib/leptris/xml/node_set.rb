@@ -82,10 +82,12 @@ class Leptris::XML::NodeSet
       Leptris::XML::FFI.leptris_xpath_result_node_value(@result_ptr, index)
     when Leptris::XML::FFI::XPATH_NODE_ATTRIBUTE
       # ruby#153: capture both faces — only the live result handle
-      # can serve an attribute node's name and value.
+      # can serve an attribute node's name and value. moxml#679: the
+      # owner element rides along so prefix resolution has an anchor.
       {
         name: Leptris::XML::FFI.leptris_xpath_result_node_name(@result_ptr, index),
-        value: Leptris::XML::FFI.leptris_xpath_result_node_value(@result_ptr, index)
+        value: Leptris::XML::FFI.leptris_xpath_result_node_value(@result_ptr, index),
+        owner: Leptris::XML::FFI.leptris_xpath_result_node_owner(@result_ptr, index)
       }
     end
   end

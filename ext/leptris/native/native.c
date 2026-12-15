@@ -76,6 +76,10 @@ static xp_nodes_ex_fn f_xp_nodes_ex;
 static xp_node_kind_fn f_xp_node_kind;
 static xp_node_name_fn f_xp_node_name;
 static xp_node_value_fn f_xp_node_value;
+/* Optional face (engine 1.9.470+): the owner element of a synthetic
+ * attribute/namespace result node. NULL on older engines — the bulk
+ * materializer then leaves @parent nil, the pre-#679 behavior. */
+static void *(*f_xp_node_owner)(void *, size_t);
 static serialize_ext_sized_fn f_doc_serialize_xml;
 static serialize_into_fn f_elem_serialize;
 static ns_count_fn f_elem_ns_count;
@@ -317,6 +321,8 @@ static void resolve_symbols(const char *lib_path)
     f_xp_node_kind = (xp_node_kind_fn)lib_sym(h, "leptris_xpath_result_node_kind");
     f_xp_node_name = (xp_node_name_fn)lib_sym(h, "leptris_xpath_result_node_name");
     f_xp_node_value = (xp_node_value_fn)lib_sym(h, "leptris_xpath_result_node_value");
+    f_xp_node_owner = (void *(*)(void *, size_t))lib_sym(
+        h, "leptris_xpath_result_node_owner");
     f_doc_serialize_xml = (serialize_ext_sized_fn)lib_sym(
         h, "leptris_document_serialize_ext_sized");
     f_elem_serialize = (serialize_into_fn)lib_sym(h, "leptris_element_serialize_into");
@@ -2127,6 +2133,29 @@ static VALUE materialize_xp_entry(VALUE document, VALUE cache,
                       name ? rb_utf8_str_new_cstr(name) : Qnil);
             rb_iv_set(node, "@attr_value",
                       value ? rb_utf8_str_new_cstr(value) : Qnil);
+            /* moxml#679: anchor the wrapper on the owner element
+             * (identity-cached exactly like case 0) so a prefixed
+             * attribute resolves its namespace against in-scope
+             * declarations. */
+            if (f_xp_node_owner != NULL) {
+                void *owner = f_xp_node_owner(result, idx);
+                if (owner != NULL) {
+                    VALUE okey = ULL2NUM((uint64_t)(uintptr_t)owner);
+                    VALUE oparent = rb_hash_aref(cache, okey);
+                    if (NIL_P(oparent)) {
+                        oparent = rb_obj_alloc(c_b_element);
+                        rb_iv_set(oparent, "@c_address", okey);
+                        rb_iv_set(oparent, "@document", document);
+                        rb_iv_set(oparent, "@parent", Qnil);
+                        rb_iv_set(oparent, "@structure_memoizable", Qtrue);
+                        rb_iv_set(oparent, "@native_fast", Qtrue);
+                        rb_iv_set(oparent, "@pub_document", document);
+                        rb_iv_set(oparent, "@node_type", INT2FIX(0));
+                        rb_hash_aset(cache, okey, oparent);
+                    }
+                    rb_iv_set(node, "@parent", oparent);
+                }
+            }
         }
         return node;
     case 2: /* text-kind: synthetic sequence carrier, or a real
