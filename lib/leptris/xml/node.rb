@@ -121,9 +121,15 @@ class Leptris::XML::Node
     when Leptris::XML::FFI::NODE_ATTRIBUTE
       # ruby#153: synthetic attribute result nodes carry their
       # name/value in the result handle — the NodeSet captures
-      # them at materialization (result_value is a {name:, value:}
-      # hash; the single-node seam captures the same way).
+      # them at materialization (result_value is a {name:, value:,
+      # owner:} hash; the single-node seam captures the same way).
+      # moxml#679: the captured owner anchors prefix resolution.
       rv = result_value || {}
+      parent = if parent.nil? && rv[:owner]
+                 wrap(rv[:owner], document)
+               else
+                 parent
+               end
       Leptris::XML::ResultAttr.new(
         c_ptr, document, rv[:name], rv[:value],
         parent: parent, node_type: node_type)

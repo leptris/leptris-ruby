@@ -321,10 +321,16 @@ module Leptris::XML::Searchable
       else
         kind = Leptris::XML::FFI.leptris_xpath_result_node_kind(result_ptr, 0)
         node = if kind == Leptris::XML::FFI::XPATH_NODE_ATTRIBUTE
+                 # moxml#679: anchor the wrapper on the owner element
+                 # so a prefixed attribute resolves its namespace.
+                 owner_ptr = Leptris::XML::FFI.leptris_xpath_result_node_owner(
+                   result_ptr, 0)
+                 parent = owner_ptr.null? ? nil : Leptris::XML::Node.wrap(owner_ptr, document)
                  Leptris::XML::ResultAttr.new(
                    ptr, document,
                    Leptris::XML::FFI.leptris_xpath_result_node_name(result_ptr, 0),
-                   Leptris::XML::FFI.leptris_xpath_result_node_value(result_ptr, 0))
+                   Leptris::XML::FFI.leptris_xpath_result_node_value(result_ptr, 0),
+                   parent: parent)
                else
                  Leptris::XML::Node.wrap(ptr, document)
                end
