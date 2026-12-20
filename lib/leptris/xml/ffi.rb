@@ -221,13 +221,14 @@ module Leptris
       end
 
       # Mirrors LeptrisParseOptions (libleptris >= 1.9.0 carries the
-      # recover field; earlier fields unchanged since v1.6.0).
+      # recover field; 1.10.5 adds max_entity_expansion, #2386).
       class ParseOptionsStruct < ::FFI::Struct
         layout \
           :flags, :int,
           :strict_mode, :int,
           :max_depth, :int,
-          :recover, :int
+          :recover, :int,
+          :max_entity_expansion, :size_t
       end
 
       # LeptrisSaxEventRecord (types.h, issue #585): fixed layout the
@@ -716,6 +717,10 @@ attach_function :leptris_parse_string,
       # Document-level comment writer (libleptris 1.9.160, #1032):
       # epilog append, the add_pi shape.
       attach_function :leptris_document_add_comment,
+        [:leptris_document, :string], :leptris_node_ref
+      # Document-level prolog comment writer (libleptris 1.10.5, #2387):
+      # inserts at the end of the PROLOG, before the root element.
+      attach_function :leptris_document_add_comment_before_root,
         [:leptris_document, :string], :leptris_node_ref
       # Document-level comments (libleptris 1.9.3, #578): parsed
       # <!-- ... --> outside the root, prolog then epilog, in
