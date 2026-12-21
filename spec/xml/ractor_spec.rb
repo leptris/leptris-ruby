@@ -87,4 +87,44 @@ RSpec.describe "Ractor support",
     expect(take(r)).to be(:done)
     GC.start # finalizer drain on the main side too
   end
+
+  it "serializes documents and elements in ractors" do
+    main_doc = Leptris::XML.parse(xml)
+    expected = [
+      main_doc.root.to_xml,
+      main_doc.root.to_xml(indent: 2),
+      main_doc.root.to_xml(expand_empty: true),
+      main_doc.root.to_xml(indent_text: "  ", indent: 1),
+      main_doc.root.to_html,
+      main_doc.root.canonicalize,
+      main_doc.root.inner_html,
+      main_doc.to_xml,
+      main_doc.to_xml(indent: 2),
+      main_doc.to_xml(indent: 2, indent_text: "\t"),
+      main_doc.to_xml(indent: 2, indent_text: true),
+      main_doc.to_html,
+      main_doc.to_html(indent: 2),
+      main_doc.canonicalize,
+    ]
+    r = Ractor.new(xml) do |s|
+      doc = Leptris::XML.parse(s)
+      [
+        doc.root.to_xml,
+        doc.root.to_xml(indent: 2),
+        doc.root.to_xml(expand_empty: true),
+        doc.root.to_xml(indent_text: "  ", indent: 1),
+        doc.root.to_html,
+        doc.root.canonicalize,
+        doc.root.inner_html,
+        doc.to_xml,
+        doc.to_xml(indent: 2),
+        doc.to_xml(indent: 2, indent_text: "\t"),
+        doc.to_xml(indent: 2, indent_text: true),
+        doc.to_html,
+        doc.to_html(indent: 2),
+        doc.canonicalize,
+      ]
+    end
+    expect(take(r)).to eq(expected)
+  end
 end
