@@ -1245,7 +1245,12 @@ static VALUE nf_set_binding_root(VALUE self, VALUE document,
  * nested traversals are independent. */
 struct trav_state {
     VALUE document;
-    VALUE err;
+    /* The rb_protect state tag of a non-local block exit (0 = none;
+     * else raise, throw, break or return). Re-thrown with rb_jump_tag
+     * after the walk: for a throw, rb_errinfo() is the internal
+     * ThrowData object — not an exception — and rb_exc_raise on it
+     * faults (#732). */
+    int state;
     void *self_ptr;
     int for_visit;
     /* Hoisted per-walk state (was re-resolved per node): the
@@ -1304,13 +1309,13 @@ static int trav_cb(void *node_ptr, void *user)
     VALUE node;
     int kind, state;
 
-    if (st->err != Qnil)
+    if (st->state)
         return 1;
     kind = f_node_type(node_ptr);
     node = trav_wrapper_for(st, node_ptr, kind);
     rb_protect(trav_yield_one, node, &state);
     if (state) {
-        st->err = rb_errinfo();
+        st->state = state;
         return 1; /* abort the walk */
     }
     return node_ptr == st->self_ptr ? 1 : 0; /* abort-at-self */
@@ -1324,7 +1329,7 @@ static VALUE nf_traverse_binding(VALUE self, VALUE document,
     (void)self;
     resolve_binding_classes();
     st.document = document;
-    st.err = Qnil;
+    st.state = 0;
     st.self_ptr = (void *)(uintptr_t)NUM2ULL(addr);
     st.cache = binding_cache_of(document);
     st.klass_memo_flag =
@@ -1332,8 +1337,8 @@ static VALUE nf_traverse_binding(VALUE self, VALUE document,
     st.for_visit = 0;
     f_node_traverse(st.self_ptr, 1 /* TRAVERSE_POST_ORDER */,
                     trav_cb, &st);
-    if (st.err != Qnil)
-        rb_exc_raise(st.err);
+    if (st.state)
+        rb_jump_tag(st.state);
     return Qnil;
 }
 
@@ -1360,7 +1365,7 @@ static void visit_cb(void *user, void *node_ptr, int entering,
     VALUE node;
     int kind, state;
 
-    if (st->err != Qnil)
+    if (st->state)
         return;
     kind = f_node_type(node_ptr);
     node = trav_wrapper_for(st, node_ptr, kind);
@@ -1369,7 +1374,7 @@ static void visit_cb(void *user, void *node_ptr, int entering,
     va.depth = INT2NUM(depth);
     rb_protect(trav_yield_args, (VALUE)&va, &state);
     if (state)
-        st->err = rb_errinfo();
+        st->state = state;
 }
 
 static VALUE nf_visit_binding(VALUE self, VALUE document, VALUE addr)
@@ -1379,7 +1384,7 @@ static VALUE nf_visit_binding(VALUE self, VALUE document, VALUE addr)
     (void)self;
     resolve_binding_classes();
     st.document = document;
-    st.err = Qnil;
+    st.state = 0;
     st.self_ptr = (void *)(uintptr_t)NUM2ULL(addr);
     st.cache = binding_cache_of(document);
     st.klass_memo_flag =
@@ -1392,8 +1397,8 @@ static VALUE nf_visit_binding(VALUE self, VALUE document, VALUE addr)
      * call here silently dropped every leaving callback and broke
      * the contract. */
     f_node_visit(st.self_ptr, visit_cb, &st);
-    if (st.err != Qnil)
-        rb_exc_raise(st.err);
+    if (st.state)
+        rb_jump_tag(st.state);
     return Qnil;
 }
 
@@ -1411,15 +1416,15 @@ static VALUE nf_visit_entering_binding(VALUE self, VALUE document,
         return nf_visit_binding(self, document, addr);
     resolve_binding_classes();
     st.document = document;
-    st.err = Qnil;
+    st.state = 0;
     st.self_ptr = (void *)(uintptr_t)NUM2ULL(addr);
     st.cache = binding_cache_of(document);
     st.klass_memo_flag =
         rb_obj_class(document) == c_iteration_scope ? Qfalse : Qtrue;
     st.for_visit = 1;
     f_node_visit_entering(st.self_ptr, visit_cb, &st);
-    if (st.err != Qnil)
-        rb_exc_raise(st.err);
+    if (st.state)
+        rb_jump_tag(st.state);
     return Qnil;
 }
 
