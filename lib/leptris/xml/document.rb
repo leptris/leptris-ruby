@@ -615,7 +615,7 @@ class Leptris::XML::Document
         c_ptr, indent: indent, no_decl: no_decl, encoding: encoding)
     end
     Leptris::XML::Serialization.to_xml(
-      Leptris::XML::Serialization::DOCUMENT_SERIALIZE_INTO, c_ptr,
+      Leptris::XML::Serialization.document_serialize_into, c_ptr,
       indent: indent, no_decl: no_decl, encoding: encoding)
   end
 

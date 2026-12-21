@@ -28,6 +28,55 @@ module Leptris::XML::Serialization
   # Public within the library: Element#to_xml and Document#to_xml
   # pass the hoisted bound methods straight through.
 
+  # Ractor access (leptris-ruby#735): a Ractor may only read a
+  # constant whose value is Ractor.shareable?; FFI option structs and
+  # bound FFI methods are not. The main Ractor keeps the hoisted
+  # constants; a child Ractor builds and caches its own copy in
+  # Ractor-local storage (the same storage shape Searchable uses).
+  def self.main_ractor?
+    return true unless defined?(Ractor)
+    return Ractor.main? if Ractor.respond_to?(:main?)
+
+    Ractor.current.equal?(Ractor.main)
+  end
+  private_class_method :main_ractor?
+
+  def self.ractor_local(key)
+    Ractor.current[key] ||= yield
+  end
+  private_class_method :ractor_local
+
+  # Bound FFI serializer entries, per Ractor: Element#to_xml and
+  # Document#to_xml pass these through.
+  def self.element_serialize_into
+    return ELEMENT_SERIALIZE_INTO if main_ractor?
+
+    ractor_local(:__leptris_element_serialize_into__) do
+      Leptris::XML::FFI.method(:leptris_element_serialize_into)
+    end
+  end
+
+  def self.document_serialize_into
+    return DOCUMENT_SERIALIZE_INTO if main_ractor?
+
+    ractor_local(:__leptris_document_serialize_into__) do
+      Leptris::XML::FFI.method(:leptris_document_serialize_into)
+    end
+  end
+
+  def self.default_options
+    return DEFAULT_OPTIONS if main_ractor?
+
+    ractor_local(:__leptris_default_options__) do
+      opts = Leptris::XML::FFI::SerializeOptions.new
+      opts[:indent] = 0
+      opts[:xml_declaration] = 1
+      opts[:encoding] = nil
+      opts
+    end
+  end
+  private_class_method :default_options
+
   # Document XML output must override an HTML document's default
   # serialization method. Element serialization already defaults to XML.
   XML_METHOD_EXT = begin
@@ -37,6 +86,17 @@ module Leptris::XML::Serialization
   end
   private_constant :XML_METHOD_EXT
 
+  def self.xml_method_ext
+    return XML_METHOD_EXT if main_ractor?
+
+    ractor_local(:__leptris_xml_method_ext__) do
+      ext = Leptris::XML::FFI::SerializeExtStruct.new
+      ext[:html_method] = -1
+      ext
+    end
+  end
+  private_class_method :xml_method_ext
+
   # +ffi_function+ is a bound _serialize_into function. The buffer
   # cycle lives at the FFI seam (FFI.serialize_into_string); this
   # module owns only options selection and construction.
@@ -44,27 +104,29 @@ module Leptris::XML::Serialization
     # TODO.perf/04+36: the whole sized-buffer cycle in the ext —
     # one C dispatch, no options marshaling, no Ruby buffer
     # management; encoding rides the face (nil -> no override).
+    function_name = ffi_function.name
     if defined?(Leptris::XML::NATIVE_FAST)
       decl = !no_decl
       return Leptris::XML::Native.fast_element_xml(
         c_ptr.address, indent.to_i, decl, encoding) if
-        ffi_function == ELEMENT_SERIALIZE_INTO
+        function_name == :leptris_element_serialize_into
       return Leptris::XML::Native.fast_document_xml(
         c_ptr.address, indent.to_i, decl, encoding) if
-        ffi_function == DOCUMENT_SERIALIZE_INTO
+        function_name == :leptris_document_serialize_into
     end
     opts =
       if indent.to_i.zero? && !no_decl && encoding.nil?
-        DEFAULT_OPTIONS
+        default_options
       else
         opts, _encoding_anchor = build_options(
           indent: indent, no_decl: no_decl, encoding: encoding)
         opts
       end
-    if ffi_function == DOCUMENT_SERIALIZE_INTO
+    if function_name == :leptris_document_serialize_into
+      ext = xml_method_ext
       return Leptris::XML::FFI.read_owned_string(
         Leptris::XML::FFI.leptris_document_serialize_ext_sized(
-          c_ptr, opts.pointer, XML_METHOD_EXT.pointer, XML_METHOD_EXT.size))
+          c_ptr, opts.pointer, ext.pointer, ext.size))
     end
     Leptris::XML::FFI.serialize_into_string(ffi_function, c_ptr, opts.pointer)
   end
@@ -113,10 +175,25 @@ module Leptris::XML::Serialization
   end
   private_constant :HTML_METHOD_EXT
 
+  def self.html_method_ext
+    return HTML_METHOD_EXT if main_ractor?
+
+    ractor_local(:__leptris_html_method_ext__) do
+      ext = Leptris::XML::FFI::SerializeExtStruct.new
+      ext[:indent_text] = 0
+      ext[:indent_unit] = nil
+      ext[:expand_empty] = 0
+      ext[:html_method] = 1
+      ext
+    end
+  end
+  private_class_method :html_method_ext
+
   def self.element_html(c_ptr)
+    ext = html_method_ext
     Leptris::XML::FFI.read_owned_string(
       Leptris::XML::FFI.leptris_element_serialize_ext(
-        c_ptr, nil, HTML_METHOD_EXT.pointer))
+        c_ptr, nil, ext.pointer))
   end
 
   def self.element_xml_default(c_ptr)
@@ -124,7 +201,7 @@ module Leptris::XML::Serialization
                                                   nil) if
       defined?(Leptris::XML::NATIVE_FAST)
     Leptris::XML::FFI.serialize_into_string(
-      ELEMENT_SERIALIZE_INTO, c_ptr, DEFAULT_OPTIONS.pointer)
+      element_serialize_into, c_ptr, default_options.pointer)
   end
 
   # Element serialization with expand_empty (libleptris 1.9.95,
@@ -140,10 +217,24 @@ module Leptris::XML::Serialization
   end
   private_constant :EXPAND_EMPTY_EXT
 
+  def self.expand_empty_ext
+    return EXPAND_EMPTY_EXT if main_ractor?
+
+    ractor_local(:__leptris_expand_empty_ext__) do
+      ext = Leptris::XML::FFI::SerializeExtStruct.new
+      ext[:indent_text] = 0
+      ext[:indent_unit] = nil
+      ext[:expand_empty] = 1
+      ext
+    end
+  end
+  private_class_method :expand_empty_ext
+
   def self.element_xml_expand_empty(c_ptr)
+    opts = default_options
+    ext = expand_empty_ext
     str_ptr = Leptris::XML::FFI.leptris_element_serialize_ext_sized(
-      c_ptr, DEFAULT_OPTIONS.pointer,
-      EXPAND_EMPTY_EXT.pointer, EXPAND_EMPTY_EXT.size)
+      c_ptr, opts.pointer, ext.pointer, ext.size)
     Leptris::XML::FFI.read_owned_string(str_ptr)
   end
 
@@ -159,11 +250,24 @@ module Leptris::XML::Serialization
   end
   private_constant :INDENT_TEXT_EXT
 
+  def self.indent_text_ext
+    return INDENT_TEXT_EXT if main_ractor?
+
+    ractor_local(:__leptris_indent_text_ext__) do
+      ext = Leptris::XML::FFI::SerializeExtStruct.new
+      ext[:indent_text] = 1
+      ext[:html_method] = -1
+      ext
+    end
+  end
+  private_class_method :indent_text_ext
+
   def self.to_xml_display(c_ptr, indent: 0, no_decl: false, encoding: nil)
     opts, encoding_anchor = build_options(
       indent: indent, no_decl: no_decl, encoding: encoding)
+    ext = indent_text_ext
     str_ptr = Leptris::XML::FFI.leptris_document_serialize_ext_sized(
-      c_ptr, opts.pointer, INDENT_TEXT_EXT.pointer, INDENT_TEXT_EXT.size)
+      c_ptr, opts.pointer, ext.pointer, ext.size)
     Leptris::XML::FFI.read_owned_string(str_ptr)
   end
 

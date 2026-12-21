@@ -1148,7 +1148,7 @@ class Leptris::XML::Element < Leptris::XML::Node
       self, indent_text, indent: indent) if indent_text.is_a?(String)
     return Leptris::XML::Serialization.element_xml_expand_empty(c_ptr) if expand_empty
     Leptris::XML::Serialization.to_xml(
-      Leptris::XML::Serialization::ELEMENT_SERIALIZE_INTO, c_ptr,
+      Leptris::XML::Serialization.element_serialize_into, c_ptr,
       indent: indent, no_decl: no_decl, encoding: encoding)
   end
 
