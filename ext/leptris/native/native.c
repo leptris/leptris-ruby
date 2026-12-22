@@ -2550,11 +2550,20 @@ struct serialize_opts {
     const char *encoding;
 };
 
-/* Grow-only scratch for large serializations. Safe under the GVL:
- * synchronous C calls hold it, so no two Ruby threads run this
- * concurrently. */
-static char *ser_buf;
-static size_t ser_cap;
+/* Grow-only scratch for large serializations. THREAD-LOCAL: with
+ * Ractors every Ractor runs on its own native thread with its own
+ * GVL, so a process-global buffer here was shared across concurrently
+ * serializing Ractors (leptris#2420 — one Ractor's xrealloc moved the
+ * buffer under another's serialize). The TLS copy is private to the
+ * thread; Ruby threads within one Ractor are still serialized by the
+ * GVL, so no two callers ever share a scratch. */
+#if defined(_MSC_VER)
+#define LEPTRIS_TLS __declspec(thread)
+#else
+#define LEPTRIS_TLS _Thread_local
+#endif
+static LEPTRIS_TLS char *ser_buf;
+static LEPTRIS_TLS size_t ser_cap;
 
 static VALUE fast_serialize(serialize_into_fn fn, void *node,
                             int indent, int xml_declaration,
@@ -3644,8 +3653,8 @@ static VALUE nf_plan_structs(VALUE self, VALUE document, VALUE addr,
  * Ruby loop passed), text XML-escaped with the binding's entity
  * set (& < > \r), CDATA/comments/PIs wrapped raw — byte-identical
  * to Element#inner_html's per-child loop. */
-static char *inner_buf;
-static size_t inner_cap;
+static LEPTRIS_TLS char *inner_buf;
+static LEPTRIS_TLS size_t inner_cap;
 
 static void inner_ensure(size_t need)
 {

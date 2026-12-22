@@ -141,6 +141,31 @@ RSpec.describe "Ractor support",
     expect(take(r)).to eq(expected)
   end
 
+  # leptris#2420: the fast serialization scratch (ser_buf / inner_buf
+  # in native.c) was a process-global grow-only buffer — two Ractors
+  # serializing concurrently shared it and one's xrealloc moved the
+  # buffer under the other's serialize (segfault). The scripts are
+  # per-thread (TLS) now; a large document forces the grow path past
+  # the 4 KB stack probe.
+  it "serializes large documents and inner_html in parallel ractors (leptris#2420)" do
+    big = %(<root>) +
+          (1..400).map { |i|
+            %(<item id="#{i}"><name>Item #{i}</name><desc>#{"d" * 80}</desc></item>)
+          }.join + %(</root>)
+    doc = Leptris::XML.parse(big)
+    expected = [doc.root.to_xml, doc.root.to_xml(indent: 2), doc.root.inner_html]
+    expect(expected[0].bytesize).to be > 4096
+    racts = 4.times.map do
+      Ractor.new(big) do |s|
+        d = Leptris::XML.parse(s)
+        last = nil
+        25.times { last = [d.root.to_xml, d.root.to_xml(indent: 2), d.root.inner_html] }
+        last
+      end
+    end
+    expect(racts.map { |r| take(r) }).to all(eq(expected))
+  end
+
   it "exposes the installed child-klass map to ractors" do
     skip unless defined?(Leptris::XML::NativeNode)
 

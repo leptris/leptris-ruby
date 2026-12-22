@@ -2,6 +2,19 @@
 
 ### Fixed
 
+- **The fast serialization scratch is thread-local (leptris#2420).**
+  `fast_serialize`'s grow-only `ser_buf`/`ser_cap` and `inner_html`'s
+  `inner_buf`/`inner_cap` were process-global statics (safe only under
+  one GVL). With Ractors two workers serialize concurrently, each with
+  its own GVL: one worker's `xrealloc` moved the buffer under the
+  other's `to_xml`, segfaulting metanorma's Moxml serialization in a
+  worker Ractor. Both scratches are now thread-local
+  (`_Thread_local` / `__declspec(thread)`), private to the thread
+  holding it; Ruby threads within one Ractor still serialize under the
+  GVL. The audit found no other mutable process-wide statics in
+  `ext/leptris/native/native.c` (the rest are Init-time class/ID
+  constants). Pinned by a parallel-Ractor large-document
+  `to_xml`/`inner_html` spec in `spec/xml/ractor_spec.rb`.
 - **An absorbed source document is released again (leptris-ruby#704).**
   `Document#free`, the native handle's dfree and the no-native
   finalizer all skipped the engine for an absorbed source (the #386
