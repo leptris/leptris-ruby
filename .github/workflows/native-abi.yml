@@ -48,12 +48,18 @@ jobs:
           bundle exec rake gem:native:x86_64-linux
           bundle exec ruby spec/support/native_abi_smoke.rb pkg/leptris-*-x86_64-linux.gem | tee .native-abi-smoke/runtime-4_0.json
           cp lib/leptris/xml/native_4_0.so .native-abi-smoke/native_4_0.so
-      - name: Add the ruby platform to the lockfile for Ruby 4.1
+      - name: Prepare the lockfile for the Ruby 4.1 leg
         # ffi's platform gems cap required_ruby_version at < 4.1.dev; the
         # 4.1 leg resolves the ruby-platform ffi gem (BUNDLE_FORCE_RUBY_PLATFORM),
         # so the lockfile written by the earlier legs (platform gems only)
-        # needs the ruby platform added first.
-        run: bundle lock --add-platform ruby
+        # needs the ruby platform added first. Its BUNDLED WITH is 2.6.9
+        # (the 3.3/3.4/4.0 legs' bundler) and Bundler auto-switches to
+        # that version on Ruby 4.1, where 2.6.9 crashes (Pathname::
+        # SEPARATOR_PAT) — retarget it at Bundler 4.1.3 (requires Ruby
+        # >= 3.2, so the later legs' setup-ruby accept it too).
+        run: |
+          bundle lock --add-platform ruby
+          ruby -e 'lock = File.read("Gemfile.lock"); lock.sub!(/^BUNDLED WITH\n\s+\S+/, "BUNDLED WITH\n   4.1.3") or abort "no BUNDLED WITH"; File.write("Gemfile.lock", lock)'
       - uses: ruby/setup-ruby@v1
         env:
           # ffi's platform gems cap required_ruby_version at < 4.1.dev;
@@ -62,10 +68,6 @@ jobs:
           BUNDLE_FORCE_RUBY_PLATFORM: true
         with:
           ruby-version: '4.1'
-          # The lockfile's BUNDLED WITH is 2.6.9 (the 3.3/3.4/4.0 legs'
-          # bundler), and Bundler 2.6.9 crashes on Ruby 4.1 (Pathname::
-          # SEPARATOR_PAT). Ruby 4.1's bundled Bundler is 4.1.x — use it.
-          bundler: default
           bundler-cache: true
       - name: Package and exercise Ruby 4.1
         run: |
