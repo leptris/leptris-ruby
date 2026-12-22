@@ -48,6 +48,12 @@ jobs:
           bundle exec rake gem:native:x86_64-linux
           bundle exec ruby spec/support/native_abi_smoke.rb pkg/leptris-*-x86_64-linux.gem | tee .native-abi-smoke/runtime-4_0.json
           cp lib/leptris/xml/native_4_0.so .native-abi-smoke/native_4_0.so
+      - name: Add the ruby platform to the lockfile for Ruby 4.1
+        # ffi's platform gems cap required_ruby_version at < 4.1.dev; the
+        # 4.1 leg resolves the ruby-platform ffi gem (BUNDLE_FORCE_RUBY_PLATFORM),
+        # so the lockfile written by the earlier legs (platform gems only)
+        # needs the ruby platform added first.
+        run: bundle lock --add-platform ruby
       - uses: ruby/setup-ruby@v1
         env:
           # ffi's platform gems cap required_ruby_version at < 4.1.dev;
