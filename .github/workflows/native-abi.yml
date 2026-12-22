@@ -49,6 +49,11 @@ jobs:
           bundle exec ruby spec/support/native_abi_smoke.rb pkg/leptris-*-x86_64-linux.gem | tee .native-abi-smoke/runtime-4_0.json
           cp lib/leptris/xml/native_4_0.so .native-abi-smoke/native_4_0.so
       - uses: ruby/setup-ruby@v1
+        env:
+          # ffi's platform gems cap required_ruby_version at < 4.1.dev;
+          # the ruby-platform ffi gem has no upper cap and builds from
+          # source under 4.1 (verified on 4.1.0-preview2).
+          BUNDLE_FORCE_RUBY_PLATFORM: true
         with:
           ruby-version: '4.1'
           bundler-cache: true
@@ -65,15 +70,16 @@ jobs:
           bundler-cache: true
       - name: Package after switching to Ruby 3.3
         run: |
-          # Keep Ruby 4.0's native.o: this is the release's final packaging step.
+          # Keep the previous minor's native.o: this is the release's final packaging step.
           ruby -rfileutils -e 'FileUtils.rm_rf("pkg")'
           bundle exec rake gem:native:x86_64-linux
-          if cmp -s lib/leptris/xml/native_3_3.so .native-abi-smoke/native_4_0.so; then
-            echo 'Ruby 3.3 packaging reused the Ruby 4.0 native bundle'
+          if cmp -s lib/leptris/xml/native_3_3.so .native-abi-smoke/native_4_1.so; then
+            echo 'Ruby 3.3 packaging reused the Ruby 4.1 native bundle'
             exit 1
           fi
           cmp .native-abi-smoke/native_3_4.so lib/leptris/xml/native_3_4.so
           cmp .native-abi-smoke/native_4_0.so lib/leptris/xml/native_4_0.so
+          cmp .native-abi-smoke/native_4_1.so lib/leptris/xml/native_4_1.so
           bundle exec ruby spec/support/native_abi_smoke.rb pkg/leptris-*-x86_64-linux.gem | tee .native-abi-smoke/runtime-3_3.json
       - uses: actions/upload-artifact@v4
         if: always()

@@ -165,6 +165,7 @@ if Gem.win_platform?
     Init_native_3_3
     Init_native_3_4
     Init_native_4_0
+    Init_native_4_1
   DEF
   win_def = " #{def_path.tr('/', '\\\\')}"
   $DLDFLAGS << win_def unless $DLDFLAGS.include?("native_exports.def")
