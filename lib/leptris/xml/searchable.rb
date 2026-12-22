@@ -19,11 +19,9 @@ module Leptris::XML::Searchable
   # handles are FFI pointers that can never cross a ractor boundary
   # anyway. Ractor#[] storage preserves the old sharing shape in
   # the main ractor (one cache across its threads) and gives every
-  # child ractor its own. Engines without Ractor keep the ivar.
+  # child ractor its own (Leptris::XML.ractor_cache).
   def self.cache_store(name)
-    return (@cache_stores ||= {})[name] ||= {} unless defined?(Ractor)
-
-    Ractor.current[name] ||= {}
+    Leptris::XML.ractor_cache(name)
   end
 
   def self.compiled_expression(expr)

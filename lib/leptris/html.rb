@@ -30,17 +30,19 @@ module Leptris
     # for the fragment's lifetime - children address its pool.
     class Fragment
       # chains are the ancestors the parser opens before the
-      # fragment: the innermost element carries the children
+      # fragment: the innermost element carries the children.
+      # Every inner array is frozen too so the constant is
+      # Ractor-shareable (worker Ractors read it).
       TABLE_CHAINS = {
-        table: %w[table],
-        tbody: %w[table tbody],
-        thead: %w[table thead],
-        tfoot: %w[table tfoot],
-        tr: %w[table tbody tr],
-        td: %w[table tbody tr td],
-        th: %w[table tbody tr th],
-        caption: %w[table caption],
-        colgroup: %w[table colgroup],
+        table: %w[table].freeze,
+        tbody: %w[table tbody].freeze,
+        thead: %w[table thead].freeze,
+        tfoot: %w[table tfoot].freeze,
+        tr: %w[table tbody tr].freeze,
+        td: %w[table tbody tr td].freeze,
+        th: %w[table tbody tr th].freeze,
+        caption: %w[table caption].freeze,
+        colgroup: %w[table colgroup].freeze,
       }.freeze
 
       def initialize(document, chain)
