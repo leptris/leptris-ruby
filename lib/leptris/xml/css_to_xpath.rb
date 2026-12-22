@@ -40,13 +40,13 @@ module Leptris
       # vocabulary in loops — memoize. Failed translations raise
       # before caching. +prefix+ scopes the result: "//" for
       # document receivers, ".//" for elements and fragments
-      # (Nokogiri receiver-relative semantics).
-      CACHE = {}
-      private_constant :CACHE
-
+      # (Nokogiri receiver-relative semantics). The memo lives in
+      # ractor-local storage: a shared constant Hash is not readable
+      # from a non-main Ractor (Ractor::IsolationError).
       def convert(rule, prefix: "//")
         key = "#{prefix}\t#{rule}"
-        CACHE.fetch(key) { CACHE[key] = convert_rule(rule, prefix) }
+        cache = Leptris::XML.ractor_cache(:css_to_xpath)
+        cache.fetch(key) { cache[key] = convert_rule(rule, prefix) }
       end
 
       def convert_rule(rule, prefix)

@@ -143,9 +143,6 @@ class Leptris::XML::SAX::Recorder
   RECORD_STRIDE = RECORD.size
   SAX_EVENT_CHARACTERS_CODE = Leptris::XML::FFI::SAX_EVENT_CHARACTERS
   NUL = "\0".freeze
-  KIND_TEMPLATE_FOR = ::Hash.new do |cache, count|
-    cache[count] = ("C x#{RECORD_STRIDE - 1}" * count)
-  end
 
   # Dispatch drain: delivers the recorded events as handler method
   # calls with the CALLBACK transport's exact shapes — pairs arrays
@@ -170,14 +167,14 @@ class Leptris::XML::SAX::Recorder
       count = count_ptr.read_uint64
       # Kind strip in ONE bulk read + ONE unpack per drain: the
       # per-count template reads the first byte of each record,
-      # skipping the stride (KIND_TEMPLATE_FOR is memoized per
-      # count). Kind codes are 0..10 — unpack yields immediate
-      # Fixnums, so the strip allocates nothing. This replaces a
-      # get_uint8 crossing per EVENT (all events, dispatched or
-      # not) with one memory read per drain — the SAX gap to
-      # Nokogiri's per-event C callback lives exactly here.
+      # skipping the stride (the template is memoized per count in
+      # ractor-local storage). Kind codes are 0..10 — unpack yields
+      # immediate Fixnums, so the strip allocates nothing. This
+      # replaces a get_uint8 crossing per EVENT (all events,
+      # dispatched or not) with one memory read per drain — the SAX
+      # gap to Nokogiri's per-event C callback lives exactly here.
       kinds = records_ptr.get_bytes(0, count * RECORD_STRIDE)
-                         .unpack(KIND_TEMPLATE_FOR[count])
+                         .unpack(kind_template_for(count))
       one_arg_start = dispatched[:start_element] == :one_arg
       i = 0
       while i < count
@@ -340,6 +337,14 @@ class Leptris::XML::SAX::Recorder
   end
 
   private
+
+  # Unpack template for a kind strip of +count+ records: one "C xN"
+  # directive per record, memoized per count in ractor-local storage
+  # (a shared constant Hash is not readable from a non-main Ractor).
+  def kind_template_for(count)
+    cache = Leptris::XML.ractor_cache(:sax_kind_templates)
+    cache[count] ||= ("C x#{RECORD_STRIDE - 1}" * count)
+  end
 
   def wanted_set(kinds)
     unknown = kinds.each_with_object([]) do |kind, acc|

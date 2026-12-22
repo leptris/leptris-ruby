@@ -41,6 +41,20 @@ module Leptris
     autoload :Pull, "leptris/xml/pull"
     autoload :Iterparse, "leptris/xml/iterparse"
 
+    # Ractor-local cache storage (leptris-ruby Ractor audit): a
+    # non-main Ractor may not read or write module/class ivars whose
+    # values are not shareable, and a mutable cache hash never is.
+    # Ractor#[] storage keeps one hash per Ractor (the main Ractor's
+    # stays shared across its threads); engines without Ractor keep
+    # the module ivar. Callers name each cache so they stay separate.
+    def self.ractor_cache(name)
+      if defined?(Ractor)
+        Ractor.current[name] ||= {}
+      else
+        (@ractor_caches ||= {})[name] ||= {}
+      end
+    end
+
     # Nokogiri-style top-level entry points (Nokogiri::XML(...) /
     # Nokogiri::XML.parse). Delegates to Document.parse.
     # leptris-ruby#572: the engine's capability descriptor — the
@@ -48,8 +62,12 @@ module Leptris
     # Frozen and memoized: the engine's answers are fixed per binary.
     # Consumers (moxml#504) OR this with wrapper knowledge; bits
     # append per the engine's contract — never reorder.
+    # The memo lives in ractor_cache: a cold worker Ractor may not
+    # write the module ivar (Ractor::IsolationError), and the frozen
+    # hash is trivially cheap to rebuild per Ractor.
     def self.capabilities
-      @capabilities ||=
+      cache = ractor_cache(:capabilities)
+      cache[:value] ||=
         begin
           raw =
             begin

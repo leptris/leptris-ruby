@@ -1815,14 +1815,15 @@ attach_function :leptris_parse_string,
       # format and build the C set. Sets are cached per distinct
       # vocabulary: the XPath VM reads the set as a const map
       # during evaluation (vm.c) and never mutates it, so one set
-      # serves the process across queries and threads — building
+      # serves a query's threads — building
       # the wire format plus a C set per query cost ~6.7 µs, 2.6×
-      # a no-namespace query on a small document. Cached sets are
-      # never freed (bounded by the process's distinct namespace
-      # vocabularies — the same trade the CSS translation cache
-      # makes). Failed builds raise before caching.
-      NS_SET_CACHE = {}
-
+      # a no-namespace query on a small document. The cache lives in
+      # ractor-local storage (a shared constant Hash is not readable
+      # from a non-main Ractor, and the FFI pointer set could never
+      # cross a Ractor boundary anyway): each Ractor caches its own.
+      # Cached sets are never freed (bounded by the process's
+      # distinct namespace vocabularies — the same trade the CSS
+      # translation cache makes). Failed builds raise before caching.
       def self.with_ns_set(hash)
         yield ns_set_for(hash)
       end
@@ -1834,7 +1835,8 @@ attach_function :leptris_parse_string,
               else
                 pairs.sort.join("\x00")
               end
-        NS_SET_CACHE.fetch(key) do
+        cache = Leptris::XML.ractor_cache(:xpath_ns_sets)
+        cache.fetch(key) do
           flat = pairs.flatten
           buffer, _anchors = Leptris::XML::CStringArray.to_c(flat)
           set = leptris_xpath_ns_set_new_from_pairs(buffer, flat.length / 2)
@@ -1842,7 +1844,7 @@ attach_function :leptris_parse_string,
             raise Leptris::XML::Error,
               "leptris_xpath_ns_set_new_from_pairs failed"
           end
-          NS_SET_CACHE[key] = set
+          cache[key] = set
         end
       end
 

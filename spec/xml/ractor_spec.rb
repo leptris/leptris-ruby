@@ -151,4 +151,112 @@ RSpec.describe "Ractor support",
     end
     expect(take(r)).to be(true)
   end
+
+  # Ractor audit: every public face the binding ships must work from a
+  # non-main Ractor — including the paths that memoize (CSS
+  # translation, namespace-binding sets, SAX kind templates, the
+  # capability descriptor), which previously stored their caches in
+  # shared constants / module ivars unreadable from workers.
+  it "translates CSS selectors inside a ractor" do
+    r = Ractor.new(xml) do |s|
+      doc = Leptris::XML.parse(s)
+      [doc.at_css("item")["id"], doc.css("item").size]
+    end
+    expect(take(r)).to eq(["1", 50])
+  end
+
+  it "evaluates namespace-bound XPath inside a ractor" do
+    ns_xml = %(<r xmlns:x="urn:x"><x:c>1</x:c><x:c>2</x:c></r>)
+    r = Ractor.new(ns_xml) do |s|
+      doc = Leptris::XML.parse(s)
+      [doc.xpath("//x:c", { "x" => "urn:x" }).size,
+       doc.at_xpath("//x:c", { "x" => "urn:x" }).content]
+    end
+    expect(take(r)).to eq([2, "1"])
+  end
+
+  it "runs XSLT, XSD, RelaxNG and Schematron inside a ractor" do
+    r = Ractor.new do
+      doc = Leptris::XML.parse("<r><c>hi</c></r>")
+      sheet = <<~X
+        <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
+        <xsl:template match="/"><out><xsl:value-of select="//c"/></out></xsl:template>
+        </xsl:stylesheet>
+      X
+      out = Leptris::XML::XSLT.parse(sheet).apply_to(doc).to_xml
+      xsd = Leptris::XML::XSD.compile(
+        '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">' \
+        '<xs:element name="r" type="xs:string"/></xs:schema>')
+      rng = Leptris::XML::RelaxNG.parse(
+        '<element name="r" xmlns="http://relaxng.org/ns/structure/1.0">' \
+        '<text/></element>')
+      sch = Leptris::XML::Schematron.parse(
+        '<schema xmlns="http://purl.oclc.org/dsdl/schematron"><pattern>' \
+        '<rule context="r"><assert test="c">need c</assert></rule>' \
+        '</pattern></schema>')
+      [out.include?("hi"), xsd.valid?(Leptris::XML.parse("<r>x</r>")),
+       rng.valid?(Leptris::XML.parse("<r>x</r>")), sch.valid?(doc)]
+    end
+    expect(take(r)).to eq([true, true, true, true])
+  end
+
+  it "streams SAX, Recorder, Iterparse and Pull inside a ractor" do
+    r = Ractor.new("<r><c/></r>") do |s|
+      rec = []
+      Leptris::XML::SAX::Recorder.parse(s) { |k, *| rec << k }
+      itp = []
+      Leptris::XML::Iterparse.parse(s) { |e| itp << e.name }
+      pull = []
+      Leptris::XML::Pull.parse(s) { |e| pull << e.name }
+      [rec, itp, pull]
+    end
+    rec, itp, pull = take(r)
+    expect(rec).to eq(%i[start_document start_element start_element
+                         end_element end_element end_document])
+    expect(itp).to eq(["c"])
+    expect(pull).to include("r", "c")
+  end
+
+  it "parses HTML and HTML fragments inside a ractor" do
+    r = Ractor.new do
+      doc = Leptris::XML.parse_html("<p>hi</p>")
+      frag = Leptris::HTML.parse_fragment("<td>cell</td>", context: :tr)
+      [doc.at_css("p").content, frag.children.map(&:name)]
+    end
+    expect(take(r)).to eq(["hi", ["td"]])
+  end
+
+  it "builds, parses fragments and diffs inside a ractor" do
+    r = Ractor.new do
+      doc = Leptris::XML::Document.create
+      root = doc.build { |b| b.r { b.c "x" } }
+      other = Leptris::XML.parse("<r><c>x</c></r>")
+      diff = Leptris::XML::Diff.identical?(other, other)
+      frag = Leptris::XML::DocumentFragment.parse("<a>1</a>", other)
+      desc = Leptris::XML::Descriptor.build(
+        name: "r", children: [{ name: "c", kind: :scalar }])
+      kind = desc.walk(Leptris::XML.parse("<r><c>hi</c></r>").root).kind
+      dtd = Leptris::XML::DTD.parse("<!ELEMENT r (#PCDATA)>")
+      [root.name, diff, frag.to_html, kind,
+       dtd.valid?(Leptris::XML.parse("<r>x</r>"))]
+    end
+    expect(take(r)).to eq(["r", true, "<a>1</a>", :element, true])
+  end
+
+  it "reports capabilities from a cold worker ractor" do
+    require "open3"
+    ruby = File.join(RbConfig::CONFIG["bindir"],
+                     RbConfig::CONFIG["ruby_install_name"])
+    lib = File.expand_path("../../lib", __dir__)
+    probe = <<~RUBY
+      require "leptris"
+      worker = Ractor.new { Leptris::XML.capabilities }
+      w = worker.respond_to?(:value) ? worker.value : worker.take
+      puts [w == Leptris::XML.capabilities, w[:caps].is_a?(Integer)].join(",")
+    RUBY
+    env = { "LEPTRIS_LIB_PATH" => ENV["LEPTRIS_LIB_PATH"] }.compact
+    out, err, status = Open3.capture3(env, ruby, "-I", lib, "-e", probe)
+    expect(status).to be_success, err
+    expect(out.strip).to eq("true,true")
+  end
 end
