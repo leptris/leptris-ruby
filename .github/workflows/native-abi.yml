@@ -50,6 +50,17 @@ jobs:
           cp lib/leptris/xml/native_4_0.so .native-abi-smoke/native_4_0.so
       - uses: ruby/setup-ruby@v1
         with:
+          ruby-version: '4.1'
+          bundler-cache: true
+      - name: Package and exercise Ruby 4.1
+        run: |
+          # Refresh Gem::PackageTask's staging tree, retaining the native object.
+          ruby -rfileutils -e 'FileUtils.rm_rf("pkg")'
+          bundle exec rake gem:native:x86_64-linux
+          bundle exec ruby spec/support/native_abi_smoke.rb pkg/leptris-*-x86_64-linux.gem | tee .native-abi-smoke/runtime-4_1.json
+          cp lib/leptris/xml/native_4_1.so .native-abi-smoke/native_4_1.so
+      - uses: ruby/setup-ruby@v1
+        with:
           ruby-version: '3.3'
           bundler-cache: true
       - name: Package after switching to Ruby 3.3
