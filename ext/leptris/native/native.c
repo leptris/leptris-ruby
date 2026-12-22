@@ -592,7 +592,12 @@ static VALUE nn_install_child_klasses(VALUE self, VALUE map)
                      "child klasses entries must be nil or a "
                      "Leptris::XML::NativeNode subclass");
     }
-    rb_ivar_set(self, id_child_klasses, map);
+    /* The map lives as a CLASS ivar, and a non-main Ractor may only
+     * read shareable class ivars — an unfrozen Array raises
+     * Ractor::IsolationError there. Store a frozen copy: the entries
+     * are classes (shareable) and a frozen Array of them is
+     * shareable, so workers can read the map. */
+    rb_ivar_set(self, id_child_klasses, rb_obj_freeze(rb_ary_dup(map)));
     return self;
 }
 

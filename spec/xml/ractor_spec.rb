@@ -127,4 +127,28 @@ RSpec.describe "Ractor support",
     end
     expect(take(r)).to eq(expected)
   end
+
+  it "exposes the installed child-klass map to ractors" do
+    skip unless defined?(Leptris::XML::NativeNode)
+
+    element_klass = Class.new(Leptris::XML::NativeNode)
+    element_klass.install_child_klasses([element_klass, nil, nil, nil, nil])
+    r = Ractor.new(element_klass) do |k|
+      k.instance_variable_get(:@nn_child_klasses).first
+    end
+    expect(take(r)).to equal(element_klass)
+  end
+
+  it "mints klass-propagating children inside a ractor" do
+    skip unless defined?(Leptris::XML::NativeNode)
+
+    element_klass = Class.new(Leptris::XML::NativeNode)
+    element_klass.install_child_klasses([element_klass, nil, nil, nil, nil])
+    r = Ractor.new([%(<r><e a="1"/><e/></r>), element_klass]) do |s, k|
+      doc = Leptris::XML::Document.parse(s)
+      root = k.from(doc, doc.native_node)
+      root.children.all? { |c| c.instance_of?(k) }
+    end
+    expect(take(r)).to be(true)
+  end
 end
