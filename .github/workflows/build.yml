@@ -44,7 +44,7 @@ jobs:
       # aarch64 linux, arm64 + intel darwin, x64 + arm64 Windows.
       # Ruby 3.3 is unavailable on windows-11-arm.
       matrix:
-        ruby-version: ['3.3', '3.4', '4.0']
+        ruby-version: ['3.3', '3.4', '4.0', '4.1']
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest,
              macos-15-intel, windows-latest, windows-11-arm]
         experimental: [false]
@@ -175,6 +175,8 @@ jobs:
       matrix:
         include:
           - ruby-version: '3.3'
+            expect: native
+          - ruby-version: '4.1'
             expect: native
           # TruffleRuby builds C exts natively these days — a full
           # source install; JRuby is the true no-mkmf engine and
