@@ -4682,6 +4682,7 @@ LEPTRIS_INIT_EXPORT void Init_native_3_2(void) { leptris_native_setup(); }
 LEPTRIS_INIT_EXPORT void Init_native_3_3(void) { leptris_native_setup(); }
 LEPTRIS_INIT_EXPORT void Init_native_3_4(void) { leptris_native_setup(); }
 LEPTRIS_INIT_EXPORT void Init_native_4_0(void) { leptris_native_setup(); }
+LEPTRIS_INIT_EXPORT void Init_native_4_1(void) { leptris_native_setup(); }
 
 /* The plain entry stays exported for the mkmf .def contract (see
  * the LEPTRIS_INIT_EXPORT note); the gem's own loader only ever

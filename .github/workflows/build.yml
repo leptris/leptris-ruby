@@ -32,6 +32,9 @@ jobs:
     # and dies on an expired mirror cert — the suite never requires it.
     env:
       BUNDLE_WITHOUT: benchmark
+      # ffi's platform gems cap required_ruby_version at < 4.1.dev; the
+      # ruby-platform ffi gem has no upper cap and builds from source.
+      BUNDLE_FORCE_RUBY_PLATFORM: ${{ matrix.ruby-version == '4.1' && 'true' || '' }}
 
     continue-on-error: ${{ matrix.experimental }}
     strategy:
@@ -170,6 +173,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: prepare
     if: needs.prepare.outputs.push-for-tag != 'true'
+    env:
+      # ffi's platform gems cap required_ruby_version at < 4.1.dev; the
+      # ruby-platform ffi gem has no upper cap and builds from source.
+      BUNDLE_FORCE_RUBY_PLATFORM: ${{ matrix.ruby-version == '4.1' && 'true' || '' }}
     strategy:
       fail-fast: false
       matrix:
