@@ -22,8 +22,21 @@ RSpec.describe "Ractor support",
   # ractor's autoload request is serviced by main, and a main
   # blocked in Ractor#take is not schedulable — under load that
   # pairing wedges (CRuby ractor-barrier race). One parse pulls
-  # Document/Element/Node/Searchable/XPath in.
-  before(:all) { Leptris::XML.parse("<warm/>") }
+  # Document/Element/Node/Searchable/XPath in; the constants below
+  # are the faces the worker examples reach directly.
+  before(:all) do
+    Leptris::XML.parse("<warm/>")
+    [
+      Leptris::XML::XSLT, Leptris::XML::XSD, Leptris::XML::RelaxNG,
+      Leptris::XML::Schematron, Leptris::XML::SAX,
+      Leptris::XML::SAX::Recorder, Leptris::XML::Iterparse,
+      Leptris::XML::Pull, Leptris::XML::Diff, Leptris::XML::Descriptor,
+      Leptris::XML::DTD, Leptris::XML::DocumentFragment,
+      Leptris::XML::CssToXPath, Leptris::XML::FFI,
+      Leptris::XML::Document, Leptris::XML::Builder,
+      Leptris::HTML, Leptris::HTML5
+    ].each(&:to_s)
+  end
 
   def take(r)
     r.respond_to?(:value) ? r.value : r.take
