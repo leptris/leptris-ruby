@@ -967,6 +967,36 @@ jobs:
           fi
           exit $rc
 
+      # leptris-ruby#745: a cancelled build leg slipped past the job
+      # guards — a cancelled JOB is not failure() and the workflow was
+      # not cancelled — so 1.10.8.4 and 1.10.9.0 published 13 of 14
+      # platform gems (arm64-darwin missing; macOS arm64 then fell back
+      # to the source gem and failed to load libleptris). Refuse to
+      # publish unless every platform in the build matrices (plus the
+      # ruby-platform gem) produced its artifact.
+      - name: Verify every release platform has a gem artifact
+        run: |
+          set -euo pipefail
+          cat > /tmp/check_platform_gems.rb <<'RUBY'
+          require "yaml"
+          wf = YAML.load_file(".github/workflows/release.yml")
+          platforms = %w[build build-musl build-arm32].flat_map do |job|
+            wf.dig("jobs", job, "strategy", "matrix", "include").map { |row| row["platform"] }
+          end
+          platforms << "ruby" # build-ruby's platform-any gem
+          version = File.read("lib/leptris/version.rb")[/VERSION = "([^"]+)"/, 1]
+          abort "could not read Leptris::VERSION" unless version
+          missing = platforms.uniq.reject do |plat|
+            gem = plat == "ruby" ? "pkg/leptris-#{version}.gem" : "pkg/leptris-#{version}-#{plat}.gem"
+            File.exist?(gem)
+          end
+          if missing.any?
+            abort "::error::missing platform gems (leptris-ruby#745): #{missing.join(", ")} — refusing to publish a partial platform set"
+          end
+          puts "all #{platforms.uniq.size} release platforms present"
+          RUBY
+          ruby /tmp/check_platform_gems.rb
+
       - name: Configure RubyGems credentials (Trusted Publishing / OIDC)
         uses: rubygems/configure-rubygems-credentials@main
 
