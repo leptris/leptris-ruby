@@ -6,6 +6,7 @@
  * marshaling per node. */
 #include <ruby.h>
 #include <ruby/encoding.h>
+#include <ruby/ractor.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -2550,17 +2551,51 @@ struct serialize_opts {
     const char *encoding;
 };
 
-/* Grow-only scratch for large serializations. Safe under the GVL:
- * synchronous C calls hold it, so no two Ruby threads run this
- * concurrently. */
-static char *ser_buf;
-static size_t ser_cap;
+/* Per-Ractor grow-only scratch for the serialization fast paths
+ * (#2420). A process-global buffer is a data race once two Ractors
+ * (each with its own GVL) serialize concurrently; the scratch lives
+ * in Ruby's ractor-local storage instead — one struct per Ractor,
+ * allocated on first use and freed when the Ractor dies. */
+struct native_scratch {
+    char *ser_buf;
+    size_t ser_cap;
+    char *inner_buf;
+    size_t inner_cap;
+};
+
+static rb_ractor_local_key_t native_scratch_key;
+
+static void native_scratch_free(void *ptr)
+{
+    struct native_scratch *s = ptr;
+    if (!s) return;
+    if (s->ser_buf) ruby_xfree(s->ser_buf);
+    if (s->inner_buf) ruby_xfree(s->inner_buf);
+    ruby_xfree(s);
+}
+
+static const struct rb_ractor_local_storage_type native_scratch_type = {
+    NULL, native_scratch_free
+};
+
+static struct native_scratch *native_scratch(void)
+{
+    struct native_scratch *s =
+        rb_ractor_local_storage_ptr(native_scratch_key);
+    if (!s) {
+        s = ruby_xmalloc(sizeof(*s));
+        memset(s, 0, sizeof(*s));
+        rb_ractor_local_storage_ptr_set(native_scratch_key, s);
+    }
+    return s;
+}
 
 static VALUE fast_serialize(serialize_into_fn fn, void *node,
                             int indent, int xml_declaration,
                             VALUE encoding)
 {
     struct serialize_opts opts;
+    struct native_scratch *sc = native_scratch();
     char stack_buf[4096];
     size_t needed;
 
@@ -2577,9 +2612,9 @@ static VALUE fast_serialize(serialize_into_fn fn, void *node,
     /* Probe the largest buffer we own: a big scratch from a prior
      * call usually fits (single serialization); cold calls start
      * on the stack buffer. */
-    if (ser_cap > sizeof(stack_buf)) {
-        probe = ser_buf;
-        probe_cap = ser_cap;
+    if (sc->ser_cap > sizeof(stack_buf)) {
+        probe = sc->ser_buf;
+        probe_cap = sc->ser_cap;
     } else {
         probe = stack_buf;
         probe_cap = sizeof(stack_buf);
@@ -2589,12 +2624,12 @@ static VALUE fast_serialize(serialize_into_fn fn, void *node,
         return rb_utf8_str_new_cstr("");
     if (needed <= probe_cap)
         return rb_utf8_str_new(probe, needed - 1);
-    if (needed > ser_cap) {
-        ser_buf = ruby_xrealloc(ser_buf, needed);
-        ser_cap = needed;
+    if (needed > sc->ser_cap) {
+        sc->ser_buf = ruby_xrealloc(sc->ser_buf, needed);
+        sc->ser_cap = needed;
     }
-    needed = fn(node, ser_buf, ser_cap, NULL, &opts);
-    return needed > 0 ? rb_utf8_str_new(ser_buf, needed - 1)
+    needed = fn(node, sc->ser_buf, sc->ser_cap, NULL, &opts);
+    return needed > 0 ? rb_utf8_str_new(sc->ser_buf, needed - 1)
                       : rb_utf8_str_new_cstr("");
 }
 
@@ -3644,26 +3679,25 @@ static VALUE nf_plan_structs(VALUE self, VALUE document, VALUE addr,
  * Ruby loop passed), text XML-escaped with the binding's entity
  * set (& < > \r), CDATA/comments/PIs wrapped raw — byte-identical
  * to Element#inner_html's per-child loop. */
-static char *inner_buf;
-static size_t inner_cap;
-
-static void inner_ensure(size_t need)
+static void inner_ensure(struct native_scratch *sc, size_t need)
 {
-    if (need > inner_cap) {
-        inner_cap = need < 64 ? 64 : need;
-        inner_buf = ruby_xrealloc(inner_buf, inner_cap);
+    if (need > sc->inner_cap) {
+        sc->inner_cap = need < 64 ? 64 : need;
+        sc->inner_buf = ruby_xrealloc(sc->inner_buf, sc->inner_cap);
     }
 }
 
-static size_t inner_append_raw(const char *s, size_t len, size_t at)
+static size_t inner_append_raw(struct native_scratch *sc, const char *s,
+                               size_t len, size_t at)
 {
-    inner_ensure(at + len + 1);
+    inner_ensure(sc, at + len + 1);
     if (len)
-        memcpy(inner_buf + at, s, len);
+        memcpy(sc->inner_buf + at, s, len);
     return at + len;
 }
 
-static size_t inner_append_escaped(const char *s, size_t at)
+static size_t inner_append_escaped(struct native_scratch *sc, const char *s,
+                                   size_t at)
 {
     for (; s && *s; s++) {
         const char *repl;
@@ -3676,10 +3710,10 @@ static size_t inner_append_escaped(const char *s, size_t at)
         default:   repl = NULL;     rl = 0; break;
         }
         if (repl) {
-            at = inner_append_raw(repl, rl, at);
+            at = inner_append_raw(sc, repl, rl, at);
         } else {
-            inner_ensure(at + 2);
-            inner_buf[at++] = *s;
+            inner_ensure(sc, at + 2);
+            sc->inner_buf[at++] = *s;
         }
     }
     return at;
@@ -3690,41 +3724,42 @@ static VALUE nf_fast_inner_xml(VALUE self, VALUE addr)
     void *node = (void *)(uintptr_t)NUM2ULL(addr);
     void *child;
     struct serialize_opts opts;
+    struct native_scratch *sc = native_scratch();
     size_t at = 0, needed;
 
     (void)self;
     opts.indent = 0;
     opts.xml_declaration = 1; /* matches element_xml_default */
     opts.encoding = NULL;
-    inner_ensure(4096);
+    inner_ensure(sc, 4096);
     for (child = f_first_child(node); child != NULL;
          child = f_next_sibling(child)) {
         switch (f_node_type(child)) {
         case 0: /* element */
-            needed = f_elem_serialize(child, inner_buf + at,
-                                      inner_cap - at, NULL, &opts);
+            needed = f_elem_serialize(child, sc->inner_buf + at,
+                                      sc->inner_cap - at, NULL, &opts);
             if (needed > 0) {
-                if (needed > inner_cap - at) {
-                    inner_ensure(at + needed);
-                    needed = f_elem_serialize(child, inner_buf + at,
-                                              inner_cap - at, NULL, &opts);
+                if (needed > sc->inner_cap - at) {
+                    inner_ensure(sc, at + needed);
+                    needed = f_elem_serialize(child, sc->inner_buf + at,
+                                              sc->inner_cap - at, NULL, &opts);
                 }
                 at += needed - 1; /* size includes the NUL */
             }
             break;
         case 1: /* text */
-            at = inner_append_escaped(f_text_content(child), at);
+            at = inner_append_escaped(sc, f_text_content(child), at);
             break;
         case 2: /* comment */
-            at = inner_append_raw("<!--", 4, at);
-            at = inner_append_escaped(f_comment_content(child), at);
-            at = inner_append_raw("-->", 3, at);
+            at = inner_append_raw(sc, "<!--", 4, at);
+            at = inner_append_escaped(sc, f_comment_content(child), at);
+            at = inner_append_raw(sc, "-->", 3, at);
             break;
         case 3: { /* CDATA */
             const char *c = f_cdata_content(child);
-            at = inner_append_raw("<![CDATA[", 9, at);
-            at = inner_append_raw(c, c ? strlen(c) : 0, at);
-            at = inner_append_raw("]]>", 3, at);
+            at = inner_append_raw(sc, "<![CDATA[", 9, at);
+            at = inner_append_raw(sc, c, c ? strlen(c) : 0, at);
+            at = inner_append_raw(sc, "]]>", 3, at);
             break;
         }
         case 4: { /* PI — the binding strips leading whitespace from
@@ -3733,20 +3768,20 @@ static VALUE nf_fast_inner_xml(VALUE self, VALUE addr)
             while (data && (*data == ' ' || *data == '\t' ||
                             *data == '\r' || *data == '\n'))
                 data++;
-            at = inner_append_raw("<?", 2, at);
-            at = inner_append_escaped(f_pi_target(child), at);
+            at = inner_append_raw(sc, "<?", 2, at);
+            at = inner_append_escaped(sc, f_pi_target(child), at);
             if (data && *data) {
-                at = inner_append_raw(" ", 1, at);
-                at = inner_append_escaped(data, at);
+                at = inner_append_raw(sc, " ", 1, at);
+                at = inner_append_escaped(sc, data, at);
             }
-            at = inner_append_raw("?>", 2, at);
+            at = inner_append_raw(sc, "?>", 2, at);
             break;
         }
         default:
             break;
         }
     }
-    return rb_utf8_str_new(inner_buf, at);
+    return rb_utf8_str_new(sc->inner_buf, at);
 }
 
 /* ---- Adoption-lift predicate (TODO.perf/09, #204 ask 3) ---------
@@ -4424,8 +4459,12 @@ static void leptris_native_setup(void)
     /* Ractor support: this ext keeps no unsynchronized shared mutable
      * state — class caches are GC-marked immortals (never freed), the
      * per-document wrapper hashes are keyed by document and every
-     * entry mutates only under the engine's document path. */
+     * entry mutates only under the engine's document path. The
+     * serialization scratches are Ractor-local (#2420). */
     rb_ext_ractor_safe(true);
+    if (!native_scratch_key)
+        native_scratch_key =
+            rb_ractor_local_storage_ptr_newkey(&native_scratch_type);
 
     /* BEFORE any class definition — NativeNode/DocHandle/SaxParser
      * define against c_object. */

@@ -272,4 +272,37 @@ RSpec.describe "Ractor support",
     expect(status).to be_success, err
     expect(out.strip).to eq("true,true")
   end
+
+  # leptris#2420: the native serialization fast paths (fast_element_xml /
+  # fast_document_xml / fast_inner_xml) kept their growable scratch in
+  # process statics — a data race once two Ractors serialize
+  # concurrently (each has its own GVL), observed as a segfault in
+  # fast_element_xml during a metanorma Ractor compile. The scratch is
+  # per-Ractor now; concurrent large serializations must stay exact.
+  it "serializes large documents concurrently across ractors" do
+    big = lambda do |tag|
+      items = (1..120).map do |i|
+        "<item id='#{tag}-#{i}'><name>N#{tag}-#{i}</name>" \
+          "<text>#{"x" * 64}</text></item>"
+      end
+      "<root>#{items.join}</root>"
+    end
+    docs = (1..4).map { |i| big.call(i) }
+    expected = docs.map do |xml|
+      root = Leptris::XML.parse(xml).root
+      [root.to_xml, root.inner_html]
+    end
+    ractors = docs.zip(expected).map do |xml, want|
+      Ractor.new(xml, want) do |src, exp|
+        bad = 0
+        60.times do
+          root = Leptris::XML.parse(src).root
+          bad += 1 unless root.to_xml == exp[0]
+          bad += 1 unless root.inner_html == exp[1]
+        end
+        bad
+      end
+    end
+    expect(ractors.map { |r| take(r) }).to all(eq(0))
+  end
 end
