@@ -88,10 +88,10 @@ vendors precompiled `libleptris` + `libutf8proc` binaries for the
 common engine platforms under `lib/leptris/vendor/`:
 
 - `arm64-darwin`, `x86_64-darwin`
-- `x86_64-linux`, `aarch64-linux` (glibc) and `x86_64-linux-musl`,
-  `aarch64-linux-musl` (tried as fallback for Alpine hosts)
-- `arm-linux`, `arm-linux-musl` (32-bit ARM EABI5)
-- `ppc64le-linux`, `s390x-linux`, `s390x-linux-musl` (POWER8+ LE
+- `x86_64-linux-gnu`, `aarch64-linux-gnu` (glibc) and
+  `x86_64-linux-musl`, `aarch64-linux-musl` (musl — Alpine hosts)
+- `arm-linux-gnu`, `arm-linux-musl` (32-bit ARM EABI5)
+- `ppc64le-linux-gnu`, `s390x-linux`, `s390x-linux-musl` (POWER8+ LE
   and IBM Z, qemu-built)
 
 `gem install leptris` just works on both engines — the FFI layer

@@ -226,9 +226,9 @@ RSpec.describe "Leptris::XML::FFI.vendor_platforms_for (ruby-variant vendor tree
     expect(Leptris::XML::FFI.vendor_platforms_for("x86_64-darwin22"))
       .to eq(%w[x86_64-darwin])
     expect(Leptris::XML::FFI.vendor_platforms_for("aarch64-linux"))
-      .to eq(%w[aarch64-linux aarch64-linux-musl])
+      .to eq(%w[aarch64-linux-gnu aarch64-linux-musl])
     expect(Leptris::XML::FFI.vendor_platforms_for("x86_64-linux"))
-      .to eq(%w[x86_64-linux x86_64-linux-musl])
+      .to eq(%w[x86_64-linux-gnu x86_64-linux-musl])
     expect(Leptris::XML::FFI.vendor_platforms_for("x64-mingw-ucrt")).to eq([])
     # JVM engines ("x86_64-java" or bare "java") resolve to the
     # HOST cpu-os via RbConfig — the vendored native binaries load
