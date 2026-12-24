@@ -213,19 +213,22 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
     "unescaped < and & in text with a stray close" => "<r>a < b</wrong></r>",
     "duplicate attribute plus a tag mismatch" => "<r a='1' a='2'><b></c></r>",
     "duplicate attribute plus an unclosed root" => "<r a='1' a='2'>",
-    "unrecoverable: second root element" => "<r/><s/>",
-    "unrecoverable: text after the root" => "<r/>tail",
-    "unrecoverable: truncated start tag" => "<broken",
-    "unrecoverable: attribute without a value" => "<r a><b/></r>"
+    "second root element (extra content after the root)" => "<r/><s/>",
+    "text after the root (extra content)" => "<r/>tail",
+    "still rootless: truncated start tag" => "<broken",
+    "still rootless: attribute without a value" => "<r a><b/></r>"
   }.freeze
 
-  # The recovered result the default lane produced BEFORE the fast path
-  # existed — pinned verbatim so the fallback cannot drift.
+  # The recover fallback's verdict per malformed shape. The TREES are
+  # libxml2's XML_PARSE_RECOVER verdicts (engine 1.10.11/1.10.12,
+  # #2428 parity: read off libxml2 2.13.9 through Nokogiri 1.19.8);
+  # the messages are leptris's own narration of each recovery. The
+  # two "still rootless" shapes are the remaining libxml2 gap
+  # (libxml2 recovers a root for both).
   RECOVERED = {
     "mismatched close naming an ancestor" =>
       ['<?xml version="1.0"?><r><a><b>text</b></a></r>',
-       [["Stray close tag </wrong> dropped", :recoverable],
-        ["Element b closed implicitly by </a>", :recoverable]]],
+       [["Element b closed implicitly by </wrong>", :recoverable]]],
     "unclosed elements at end of document" =>
       ['<?xml version="1.0"?><r><a><b>text</b></a></r>',
        [["Element a still open at end of document", :fatal],
@@ -234,31 +237,37 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
       ['<?xml version="1.0"?><r/>',
        [["Element r still open at end of document", :fatal]]],
     "stray close tag" =>
-      ['<?xml version="1.0"?><r><a/></r>',
-       [["Stray close tag </x> dropped", :recoverable]]],
+      ['<?xml version="1.0"?><r/>',
+       [["Element r closed implicitly by </x>", :recoverable],
+        ["Extra content at the end of the document", :recoverable]]],
     "child closed by its parent's close" =>
       ['<?xml version="1.0"?><r><a/></r>',
-       [["Element a closed implicitly by </r>", :recoverable]]],
+       [["Element a closed implicitly by </r>", :recoverable],
+        ["Element r still open at end of document", :fatal]]],
     "unescaped < in text" =>
-      ['<?xml version="1.0"?><r>a &lt; b</r>',
+      ['<?xml version="1.0"?><r>a  b</r>',
        [["Unescaped < not allowed in a text node", :fatal]]],
     "unescaped < and & in text with a stray close" =>
-      ['<?xml version="1.0"?><r>a &lt; b</r>',
+      ['<?xml version="1.0"?><r>a  b</r>',
        [["Unescaped < not allowed in a text node", :fatal],
-        ["Stray close tag </wrong> dropped", :recoverable]]],
+        ["Element r closed implicitly by </wrong>", :recoverable],
+        ["Extra content at the end of the document", :recoverable]]],
     "duplicate attribute plus a tag mismatch" =>
       ['<?xml version="1.0"?><r a="1"><b/></r>',
        [["Attribute a redefined", :recoverable],
-        ["Stray close tag </c> dropped", :recoverable],
-        ["Element b closed implicitly by </r>", :recoverable]]],
+        ["Element b closed implicitly by </c>", :recoverable]]],
     "duplicate attribute plus an unclosed root" =>
       ['<?xml version="1.0"?><r a="1"/>',
        [["Attribute a redefined", :recoverable],
         ["Element r still open at end of document", :fatal]]],
-    "unrecoverable: second root element" => [nil, []],
-    "unrecoverable: text after the root" => [nil, []],
-    "unrecoverable: truncated start tag" => [nil, []],
-    "unrecoverable: attribute without a value" => [nil, []]
+    "second root element (extra content after the root)" =>
+      ['<?xml version="1.0"?><r/>',
+       [["Extra content at the end of the document", :recoverable]]],
+    "text after the root (extra content)" =>
+      ['<?xml version="1.0"?><r/>',
+       [["Extra content at the end of the document", :recoverable]]],
+    "still rootless: truncated start tag" => [nil, []],
+    "still rootless: attribute without a value" => [nil, []]
   }.freeze
 
   # ---- tree and diagnostic pins: no probe, every configuration ----------
@@ -285,7 +294,7 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
 
   describe "the recover fallback for malformed input" do
     RECOVERED.each do |label, (expected_xml, expected_errors)|
-      it "recovers exactly as before: #{label}" do
+      it "recovers like libxml2 (engine #2428 parity): #{label}" do
         doc = Leptris::XML::Document.parse(MALFORMED.fetch(label))
         expect(doc.errors.map { |e| [e.message, e.severity] }).to eq(expected_errors)
         if expected_xml.nil?

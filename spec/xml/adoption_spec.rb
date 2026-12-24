@@ -89,10 +89,18 @@ RSpec.describe "cross-document LEAF adoption (1.9.307, #1534)" do
 
   it "add_child(String) fragment text survives the fragment lifetime" do
     doc = Leptris::XML::Document.parse(%(<r/>))
-    doc.root.add_child(%(<a>text & more</a>))
+    doc.root.add_child(%(<a>text &amp; more</a>))
     expect(doc.xpath("//a").first.content).to eq("text & more")
     GC.start
     expect(doc.root.to_xml).to include("text &amp; more")
+
+    # engine 1.10.12 (#2428 parity): a fragment always recovers like
+    # libxml2's xmlParseInNodeContext — the bare '&' is dropped from
+    # the text (Nokogiri: "text  more"), never a ParseError.
+    doc.root.add_child(%(<b>text & more</b>))
+    expect(doc.xpath("//b").first.content).to eq("text  more")
+    GC.start
+    expect(doc.root.to_xml).to include("<b>text  more</b>")
   end
 end
 
