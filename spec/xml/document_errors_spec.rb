@@ -47,7 +47,10 @@ RSpec.describe "recover-by-default keeps the bare-< text shape (leptris#1748)" d
     expect(doc.errors).not_to be_empty
     script = doc.root.element_children.first
     expect(script.name).to eq("script")
-    expect(script.text).to eq("if (a < b) { c(); }")
+    # engine 1.10.12 (#2428 parity): the unescaped byte is dropped
+    # like libxml2 ("StartTag: invalid element name") — Nokogiri
+    # reads "if (a  b) { c(); }" here too.
+    expect(script.text).to eq("if (a  b) { c(); }")
   end
 
   it "keeps the DOCTYPE-prefixed HTML shape end to end" do
