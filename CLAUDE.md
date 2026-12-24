@@ -9,8 +9,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 W3C-conformant XPath 1.0 engine (438/438 on the W3C suite), full SAX,
 pull parsing, and C14N. The binding is **FFI-based** (no C extension,
 no compilation at install) and ships **precompiled platform gems**
-with the shared library vendored inside: x86_64/aarch64-linux (glibc
-and musl), x86_64/arm64-darwin, x64-mingw32/ucrt, aarch64-mingw-ucrt,
+with the shared library vendored inside: x86_64/aarch64-linux-gnu (glibc)
+and -musl, x86_64/arm64-darwin, x64-mingw32/ucrt, aarch64-mingw-ucrt,
 plus the pure-Ruby fallback gem.
 
 Version lockstep: the gem version is

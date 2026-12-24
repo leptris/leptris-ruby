@@ -327,10 +327,17 @@ task :compile do
   # hit the same shadow).
   # the vendor dir spelling comes from the FFI loader's own platform
   # derivation (RUBY_PLATFORM carries the darwin OS version:
-  # "arm64-darwin23" -> vendor "arm64-darwin")
+  # "arm64-darwin23" -> vendor "arm64-darwin"; linux vendor dirs
+  # carry the libc tag: "x86_64-linux-gnu" / "-linux-musl")
   cpu = RUBY_PLATFORM.split('-').first
-  os = RUBY_PLATFORM.include?('darwin') ? 'darwin' : 'linux'
-  vendor_dir = "lib/leptris/vendor/#{cpu}-#{os}"
+  vendor_dir =
+    if RUBY_PLATFORM.include?('darwin')
+      "lib/leptris/vendor/#{cpu}-darwin"
+    elsif RUBY_PLATFORM.include?('musl')
+      "lib/leptris/vendor/#{cpu}-linux-musl"
+    else
+      "lib/leptris/vendor/#{cpu}-linux-gnu"
+    end
   if Dir.exist?(vendor_dir)
     cp(lib, File.join(vendor_dir, "libleptris#{ext}"))
     sign_darwin_binaries(File.join(vendor_dir, "libleptris#{ext}"))
@@ -625,15 +632,19 @@ platforms = [
   "x64-mingw32",
   "x64-mingw-ucrt",
   "aarch64-mingw-ucrt",
-  "x86_64-linux",
+  # glibc Linux gems carry the explicit "-gnu" libc tag: RubyGems
+  # matches a bare "-linux" gem platform against musl runtimes too
+  # (Gem::Platform#=== wildcard), so `gem install` on Alpine could
+  # pick the glibc body over the -musl sibling.
+  "x86_64-linux-gnu",
   "x86_64-linux-musl",
-  "aarch64-linux",
+  "aarch64-linux-gnu",
   "aarch64-linux-musl",
   "x86_64-darwin",
   "arm64-darwin",
-  "arm-linux",
+  "arm-linux-gnu",
   "arm-linux-musl",
-  "ppc64le-linux",
+  "ppc64le-linux-gnu",
   "s390x-linux-musl",
 ]
 

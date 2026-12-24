@@ -58,7 +58,7 @@ module Leptris
           cpu = RbConfig::CONFIG["host_cpu"].to_s
           cpu = "aarch64" if cpu.empty?
           # RbConfig says "powerpc64le"; the gem/vendor tier is
-          # "ppc64le-linux" (the gem platform spelling).
+          # "ppc64le-linux-gnu" (the gem platform spelling).
           cpu = "ppc64le" if cpu == "powerpc64le"
           os = host_os =~ /darwin/ ? "darwin" : "linux"
           ruby_platform = "#{cpu}-#{os}"
@@ -66,14 +66,14 @@ module Leptris
         case ruby_platform
         when /arm64.*darwin|aarch64.*darwin/ then %w[arm64-darwin]
         when /x86_64.*darwin/ then %w[x86_64-darwin]
-        when /aarch64.*linux/ then %w[aarch64-linux aarch64-linux-musl]
-        when /x86_64.*linux/ then %w[x86_64-linux x86_64-linux-musl]
+        when /aarch64.*linux/ then %w[aarch64-linux-gnu aarch64-linux-musl]
+        when /x86_64.*linux/ then %w[x86_64-linux-gnu x86_64-linux-musl]
         # 32-bit ARM (armv[567l]: "arm-linux", "armv7l-linux",
         # "armeb-linux", ...). Never matches aarch64 ("aarch" has
         # no "arm" substring).
-        when /arm.*linux/ then %w[arm-linux arm-linux-musl]
+        when /arm.*linux/ then %w[arm-linux-gnu arm-linux-musl]
         # POWER8+ little-endian and IBM Z (qemu-built platform gems)
-        when /ppc64le.*linux/ then %w[ppc64le-linux]
+        when /ppc64le.*linux/ then %w[ppc64le-linux-gnu]
         when /s390x.*linux/ then %w[s390x-linux s390x-linux-musl]
         else []
         end

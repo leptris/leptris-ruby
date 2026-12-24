@@ -166,7 +166,7 @@ jobs:
           # (glibc-independent assembly of the container-built
           # artifacts).
           - os: ubuntu-22.04
-            platform: x86_64-linux
+            platform: x86_64-linux-gnu
           - os: windows-latest
             platform: x64-mingw32
           - os: windows-latest
@@ -196,7 +196,7 @@ jobs:
       # glibc 2.31. The script is a FILE, not a sh -c string (the
       # inline form died on quoting classes — see build-arm32).
       - name: Build the engine library in the bullseye container
-        if: matrix.platform == 'x86_64-linux'
+        if: matrix.platform == 'x86_64-linux-gnu'
         run: |
           mkdir -p .ci-rel
           cat > .ci-rel/gnu_engine.sh <<'EOF'
@@ -261,7 +261,7 @@ jobs:
       # the FFI surface by contract (the engine floor itself,
       # libleptris.so, is bullseye-built and gated <= 2.31 below).
       - name: Build per-minor native bundles in bullseye containers
-        if: matrix.platform == 'x86_64-linux'
+        if: matrix.platform == 'x86_64-linux-gnu'
         run: |
           mkdir -p .ci-rel
           cat > .ci-rel/gnu_per_minor.sh <<'EOF'
@@ -288,7 +288,7 @@ jobs:
       # is newer, and the gem then LoadErrors at first use on every
       # pre-2.34 host.
       - name: Gate the gnu glibc floor at 2.31
-        if: matrix.platform == 'x86_64-linux'
+        if: matrix.platform == 'x86_64-linux-gnu'
         run: |
           set -eu
           max=$(strings lib/libleptris.so | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1)
@@ -381,41 +381,41 @@ jobs:
       # + length into the engine's text counter). One bundle per
       # supported minor ships — the #207/#227 Windows contract,
       # generalized. Windows builds its own per-minor DLLs in the
-      # block above, and x86_64-linux builds its bundles in the
+      # block above, and x86_64-linux-gnu builds its bundles in the
       # bullseye containers above (#2109 stage 2 — a host setup-ruby
       # build would bind the host's glibc, not the floor); these
       # host-side steps cover the darwin legs.
       - uses: ruby/setup-ruby@master
-        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux'
+        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
           ruby-version: '3.1'
           bundler-cache: false
       - run: ruby ext/build_native_per_minor.rb
-        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux'
+        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         shell: bash
       - uses: ruby/setup-ruby@master
-        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux'
+        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
           ruby-version: '3.2'
           bundler-cache: false
       - run: ruby ext/build_native_per_minor.rb
-        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux'
+        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         shell: bash
       - uses: ruby/setup-ruby@master
-        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux'
+        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
           ruby-version: '3.3'
           bundler-cache: false
       - run: ruby ext/build_native_per_minor.rb
-        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux'
+        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         shell: bash
       - uses: ruby/setup-ruby@master
-        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux'
+        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
           ruby-version: '3.4'
           bundler-cache: false
       - run: ruby ext/build_native_per_minor.rb
-        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux'
+        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         shell: bash
       # leptris-ruby#554: Ruby 4.0 joins the prebuilt matrix — same
       # per-minor contract (the ext reads RString layout, which 4.0
@@ -423,12 +423,12 @@ jobs:
       # on the issue); without the bundle 4.0 silently falls back to
       # the FFI surface.
       - uses: ruby/setup-ruby@master
-        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux'
+        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
           ruby-version: '4.0'
           bundler-cache: false
       - run: ruby ext/build_native_per_minor.rb
-        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux'
+        if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         shell: bash
       # Restore the JOB ruby + its bundle before rake gem:native —
       # the per-minor loop's last setup-ruby (4.0) left the job
@@ -452,7 +452,7 @@ jobs:
           echo "All $(cat SUPPORTED_MINORS | wc -w | tr -d ' ') per-minor native bundles present"
 
       - run: bundle exec rake gem:native:${{ matrix.platform }}
-        if: matrix.platform != 'x86_64-linux'
+        if: matrix.platform != 'x86_64-linux-gnu'
         shell: bash
 
       # #2109 stage 2: packaging assembles the container-built
@@ -461,8 +461,8 @@ jobs:
       # the engine on the ubuntu host (glibc 2.35 → GLIBC_2.34
       # symbols), so the platform task runs directly against the
       # workspace the bullseye containers filled.
-      - run: bundle exec rake platform:x86_64-linux gem
-        if: matrix.platform == 'x86_64-linux'
+      - run: bundle exec rake platform:x86_64-linux-gnu gem
+        if: matrix.platform == 'x86_64-linux-gnu'
         shell: bash
 
       - uses: actions/upload-artifact@v4
@@ -599,12 +599,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: aarch64-linux
+          - platform: aarch64-linux-gnu
             # glibc floor: bullseye 2.31, not bookworm 2.36 (#2109)
             image: ruby:3.3-bullseye
             qplatform: linux/arm64
             experimental: false
-          - platform: arm-linux
+          - platform: arm-linux-gnu
             # glibc floor: bullseye 2.31, not bookworm 2.36 (#2109)
             image: ruby:3.3-bullseye
             qplatform: linux/arm/v7
@@ -614,10 +614,10 @@ jobs:
             qplatform: linux/arm/v7
             experimental: false
           # POWER8+ LE and IBM Z: qemu-built platform gems.
-          - platform: ppc64le-linux
+          - platform: ppc64le-linux-gnu
             # bullseye's docker-library manifest lacks ppc64le (the
             # 1.9.432 publish died on "no matching manifest") - this
-            # leg stays on bookworm (2.36), ungated: the x86_64-linux
+            # leg stays on bookworm (2.36), ungated: the x86_64-linux-gnu
             # floor gate (#2109 stage 2) scopes the gnu gate to that
             # platform's artifact. The 2.17 dock floor for the
             # remaining emulated legs is leptris#2109 stage 3.
@@ -824,18 +824,18 @@ jobs:
           # binaries above are the artifacts users load).
           LEPTRIS_PGO=0 bundle exec rake compile
           # #2109 stage 2: rake compile's vendor-sync (#582) overwrites
-          # the x86_64-linux vendored engine with THIS job's host build
+          # the x86_64-linux-gnu vendored engine with THIS job's host build
           # (ubuntu glibc 2.39) — restore the container-built bullseye
           # binary from the build leg's artifact so the shipped vendor
           # copy keeps the 2.31 floor. Every OTHER platform's vendor
           # copy is untouched by the sync (it keys on RUBY_PLATFORM).
-          v=lib/leptris/vendor/x86_64-linux
-          if [ -d bins/bin-x86_64-linux ]; then
-            cp bins/bin-x86_64-linux/libleptris.so "${v}/libleptris.so"
-            cp bins/bin-x86_64-linux/libutf8proc.so.3 "${v}/libutf8proc.so.3"
+          v=lib/leptris/vendor/x86_64-linux-gnu
+          if [ -d bins/bin-x86_64-linux-gnu ]; then
+            cp bins/bin-x86_64-linux-gnu/libleptris.so "${v}/libleptris.so"
+            cp bins/bin-x86_64-linux-gnu/libutf8proc.so.3 "${v}/libutf8proc.so.3"
           fi
           # The gnu glibc floor gate (#2109) is HARD again: the ruby
-          # gem's x86_64-linux vendored engine must not bind symbols
+          # gem's x86_64-linux-gnu vendored engine must not bind symbols
           # newer than 2.31 - the pthread-merge trio (pthread_once
           # etc.) binds 2.34 whenever the build host libc is newer,
           # and the gem then LoadErrors at first use on every pre-2.34
