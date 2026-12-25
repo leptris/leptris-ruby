@@ -270,8 +270,10 @@ jobs:
           ruby ext/build_native_per_minor.rb
           EOF
           for minor in $(cat SUPPORTED_MINORS); do
-            # 4.1 is still a prerelease: docker-library publishes no
-            # stable ruby:4.1-* tags yet, only 4.1-rc-*.
+            # Ruby 4.1.0 is released (2026-12-25, #762), but
+            # docker-library/ruby still publishes only the 4.1-rc-*
+            # tags (same 4.1 ABI) — move to ruby:4.1-* when the
+            # stable images land.
             case "${minor}" in
               4.0) image='ruby:4.0-bookworm' ;;
               4.1) image='ruby:4.1-rc-bookworm' ;;
@@ -435,7 +437,8 @@ jobs:
         shell: bash
       # leptris-ruby#754: Ruby 4.1 joins the prebuilt matrix — same
       # per-minor contract (the 4.0 RString layout change carried on).
-      # setup-ruby resolves the 4.1 prerelease.
+      # setup-ruby resolves ruby-builder's newest 4.1 build: 4.1.0 GA
+      # once it publishes (preview2 before that, #762).
       - uses: ruby/setup-ruby@master
         if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
@@ -530,8 +533,10 @@ jobs:
           # ruby#645: the minor list is SUPPORTED_MINORS (the repo
           # SSOT) — never a literal here.
           for minor in $(cat SUPPORTED_MINORS); do
-            # 4.1 is still a prerelease: docker-library publishes no
-            # stable ruby:4.1-alpine tag yet, only 4.1-rc-*.
+            # Ruby 4.1.0 is released (2026-12-25, #762), but
+            # docker-library/ruby still publishes only the 4.1-rc-*
+            # alpine tag (same 4.1 ABI) — move to ruby:4.1-alpine when
+            # the stable image lands.
             case "${minor}" in
               4.1) image='ruby:4.1-rc-alpine' ;;
               *)   image="ruby:${minor}-alpine" ;;
@@ -702,8 +707,10 @@ jobs:
           ruby ext/build_native_per_minor.rb
           EOF
           for minor in $(cat SUPPORTED_MINORS); do
-            # 4.1 is still a prerelease: docker-library publishes no
-            # stable ruby:4.1-* tags yet, only 4.1-rc-*.
+            # Ruby 4.1.0 is released (2026-12-25, #762), but
+            # docker-library/ruby still publishes only the 4.1-rc-*
+            # tags (same 4.1 ABI) — move to ruby:4.1-* when the
+            # stable images land.
             case "${minor}" in
               4.1) image="ruby:4.1-rc-${family}" ;;
               *)   image="ruby:${minor}-${family}" ;;

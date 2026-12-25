@@ -1,5 +1,20 @@
 ## [Unreleased]
 
+### Supported runtimes
+
+- **Ruby 4.1.0 GA is verified (#762).** The full suite is green on
+  4.1.0 — 1357 examples, 0 failures, the `native_4_1` read layer
+  loaded, the Ruby ≥ 4.0 Ractor stress spec included. The
+  published-gem smoke (`gem-smoke.yml`) gains Ruby 4.1 legs (ubuntu
+  x64 + arm64, macOS) so the shipped `native_4_1` bundle is exercised
+  from rubygems, not only by the build matrix. README states the
+  supported set (MRI 3.1–4.1) and the two 4.1 install notes. Still
+  upstream-gated and tracked in #762: Windows 4.1 legs (RubyInstaller
+  publishes no 4.1 ucrt build; 4.1.0's official Windows binaries are
+  mswin), stable `ruby:4.1-*` docker tags (docker-library publishes
+  `4.1-rc-*`), and `ffi` 4.1 platform gems (1.17.4 caps at
+  `< 4.1.dev`, so a 4.1 install builds ffi from source).
+
 ### Fixed
 
 - **An absorbed source document is released again (leptris-ruby#704).**
