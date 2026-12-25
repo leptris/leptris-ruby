@@ -49,6 +49,21 @@ gem "leptris"
 
 Then `bundle install`.
 
+=== Supported Ruby versions
+
+MRI 3.1 through 4.1 — Ruby 4.1.0 GA is verified against the full suite
+(1357 examples, 0 failures, with the `native_4_1` read layer loaded) —
+plus TruffleRuby and JRuby on the FFI surface. Platform gems carry one
+native bundle per minor (`native_3_1` … `native_4_1`), listed in
+`SUPPORTED_MINORS`.
+
+Two Ruby 4.1 install notes: on Windows a 4.1 install compiles at install
+time (RubyInstaller publishes no 4.1 build yet; the 4.1.0 official
+Windows binaries are mswin, a different ABI from the `mingw-ucrt`
+platform gems), and a 4.1 install builds the `ffi` gem from source until
+`ffi` ships 4.1 platform gems (1.17.4 caps at `< 4.1.dev`) — a C
+toolchain is needed for that one step.
+
 === Runtime requirement: libleptris
 
 `leptris` shells out to the native `libleptris` shared library via FFI.

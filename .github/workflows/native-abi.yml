@@ -64,7 +64,8 @@ jobs:
         env:
           # ffi's platform gems cap required_ruby_version at < 4.1.dev;
           # the ruby-platform ffi gem has no upper cap and builds from
-          # source under 4.1 (verified on 4.1.0-preview2).
+          # source under 4.1 (verified on 4.1.0 GA: the full suite is
+          # green with native_4_1 loaded, #762).
           BUNDLE_FORCE_RUBY_PLATFORM: true
         with:
           ruby-version: '4.1'
