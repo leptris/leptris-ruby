@@ -33,8 +33,9 @@ jobs:
     env:
       BUNDLE_WITHOUT: benchmark
       # ffi's platform gems cap required_ruby_version at < 4.1.dev; the
-      # ruby-platform ffi gem has no upper cap and builds from source.
-      BUNDLE_FORCE_RUBY_PLATFORM: ${{ matrix.ruby-version == '4.1' && 'true' || '' }}
+      # ruby-platform ffi gem has no upper cap and builds from source
+      # (on Windows 4.1 too: the mswin-4.1 leg below).
+      BUNDLE_FORCE_RUBY_PLATFORM: ${{ (matrix.ruby-version == '4.1' || matrix.ruby-version == 'mswin-4.1') && 'true' || '' }}
 
     continue-on-error: ${{ matrix.experimental }}
     strategy:
@@ -55,21 +56,22 @@ jobs:
           # Ruby 3.3 is unavailable on the windows-arm runner
           - os: windows-11-arm
             ruby-version: '3.3'
-          # Ruby 4.1 has no Windows build in ruby/setup-ruby yet:
-          # RubyInstaller publishes no 4.1 (ucrt) build, and 4.1.0's
-          # official Windows binaries are mswin — a different ABI from
-          # the mingw-ucrt platform gems ("Unknown version 4.1 for ruby
-          # on windows-2025"). Add the windows 4.1 legs when
-          # RubyInstaller ships it (#762).
+          # Plain `4.1` on Windows waits for the RubyInstaller ucrt
+          # build (setup-ruby's default Windows engine, #762). Ruby 4.1
+          # IS available on Windows as the MSVC build — setup-ruby
+          # `mswin-4.1` (v1.351.0) — included below.
           - os: windows-latest
             ruby-version: '4.1'
           - os: windows-11-arm
             ruby-version: '4.1'
+        include:
+          - { os: windows-latest, ruby-version: 'mswin-4.1' }
+          - { os: windows-11-arm, ruby-version: 'mswin-4.1' }
 
     steps:
     - uses: actions/checkout@v4
 
-    - uses: ruby/setup-ruby@master
+    - uses: ruby/setup-ruby@v1
       with:
         bundler-cache: true
         ruby-version: ${{ matrix.ruby-version }}
@@ -185,8 +187,9 @@ jobs:
     if: needs.prepare.outputs.push-for-tag != 'true'
     env:
       # ffi's platform gems cap required_ruby_version at < 4.1.dev; the
-      # ruby-platform ffi gem has no upper cap and builds from source.
-      BUNDLE_FORCE_RUBY_PLATFORM: ${{ matrix.ruby-version == '4.1' && 'true' || '' }}
+      # ruby-platform ffi gem has no upper cap and builds from source
+      # (on Windows 4.1 too: the mswin-4.1 leg below).
+      BUNDLE_FORCE_RUBY_PLATFORM: ${{ (matrix.ruby-version == '4.1' || matrix.ruby-version == 'mswin-4.1') && 'true' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -213,7 +216,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby-version }}
           bundler-cache: false
