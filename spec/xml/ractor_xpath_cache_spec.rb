@@ -60,7 +60,12 @@ RSpec.describe "Ractor support: the XPath AST cache under parallel workers",
           ok &&= xslt.apply_to(document).to_xml.include?("<e>3</e>")
         end
         ok &&= compiled[i % compiled.size].eval(document).length == 3
-        document.free
+        # GC-owned lifetimes, the ractor_spec pattern: no explicit
+        # Document#free inside a worker (leptris-ruby#761 tracks the
+        # explicit-free shape). Collect every 50 rounds so the result
+        # and document wrappers are finalized on this ractor's thread
+        # while the other workers keep evaluating.
+        GC.start if (i % 50) == 49
         break unless ok
       end
       ok
