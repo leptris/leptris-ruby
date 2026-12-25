@@ -215,16 +215,15 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
     "duplicate attribute plus an unclosed root" => "<r a='1' a='2'>",
     "second root element (extra content after the root)" => "<r/><s/>",
     "text after the root (extra content)" => "<r/>tail",
-    "still rootless: truncated start tag" => "<broken",
-    "still rootless: attribute without a value" => "<r a><b/></r>"
+    "truncated start tag" => "<broken",
+    "attribute without a value" => "<r a><b/></r>"
   }.freeze
 
   # The recover fallback's verdict per malformed shape. The TREES are
-  # libxml2's XML_PARSE_RECOVER verdicts (engine 1.10.11/1.10.12,
-  # #2428 parity: read off libxml2 2.13.9 through Nokogiri 1.19.8);
-  # the messages are leptris's own narration of each recovery. The
-  # two "still rootless" shapes are the remaining libxml2 gap
-  # (libxml2 recovers a root for both).
+  # libxml2's XML_PARSE_RECOVER verdicts (engine 1.10.11 through
+  # 1.10.13, #2428/#2440 parity: read off libxml2 2.13.9 through
+  # Nokogiri 1.19.8); the messages are leptris's own narration of each
+  # recovery. Every malformed shape above now matches libxml2's tree.
   RECOVERED = {
     "mismatched close naming an ancestor" =>
       ['<?xml version="1.0"?><r><a><b>text</b></a></r>',
@@ -266,8 +265,13 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
     "text after the root (extra content)" =>
       ['<?xml version="1.0"?><r/>',
        [["Extra content at the end of the document", :recoverable]]],
-    "still rootless: truncated start tag" => [nil, []],
-    "still rootless: attribute without a value" => [nil, []]
+    # engine 1.10.13 (#2440): both used to be rootless (#547 fallback).
+    "truncated start tag" =>
+      ['<?xml version="1.0"?><broken/>',
+       [["Couldn't find end of Start Tag broken", :fatal]]],
+    "attribute without a value" =>
+      ['<?xml version="1.0"?><r><b/></r>',
+       [["Specification mandates value for attribute a", :recoverable]]]
   }.freeze
 
   # ---- tree and diagnostic pins: no probe, every configuration ----------

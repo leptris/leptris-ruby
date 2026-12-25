@@ -110,11 +110,16 @@ RSpec.describe "libleptris 1.8.0 / 1.9.0 surface" do
         .to raise_error(Leptris::XML::ParseError)
     end
 
-    it "returns an empty document with recover: true" do
+    # engine 1.10.13 (#2440): a start tag cut at EOF still creates its
+    # element like libxml2's XML_PARSE_RECOVER ("Couldn't find end of
+    # Start Tag broken") — the old #547 contract was an empty document.
+    it "commits the truncated element with recover: true" do
       doc = Leptris::XML.parse("<broken", recover: true)
       expect(doc).to be_a(Leptris::XML::Document)
-      expect(doc.root).to be_nil
-      expect(Leptris::XML::FFI.leptris_last_error).not_to be_empty
+      expect(doc.root&.name).to eq("broken")
+      expect(doc.errors.map { |e| [e.message, e.severity] }).to eq(
+        [["Couldn't find end of Start Tag broken", :fatal]]
+      )
     end
 
     it "is reachable via ParseOptions and merges with noblanks" do
@@ -123,7 +128,7 @@ RSpec.describe "libleptris 1.8.0 / 1.9.0 surface" do
       expect(opts.recover?).to be true
       expect(opts.noblanks?).to be true
       doc = Leptris::XML.parse("<broken", options: opts)
-      expect(doc.root).to be_nil
+      expect(doc.root&.name).to eq("broken")
     end
 
     it "still parses well-formed input under recover" do
