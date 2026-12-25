@@ -22,8 +22,29 @@ require "spec_helper"
 # shape hard: four workers, each compiling more expressions than the
 # cache has slots (16), alternating transforms and compiled
 # document-order evaluations; every answer is checked.
+#
+# Ruby >= 4.0 only: CRuby < 4.0 crashes in the GC when a worker
+# Ractor collects objects that carry finalizers (ObjectSpace.
+# define_finalizer / FFI::AutoPointer) — "[BUG] FL_FINALIZE flag is
+# set, but finalizers are not found", "double free or corruption", or
+# a hang. It reproduces with plain Ruby (no leptris, no ffi):
+#
+#   workers = 4.times.map do
+#     Ractor.new do
+#       150.times do |i|
+#         o = Object.new
+#         ObjectSpace.define_finalizer(o, proc {})
+#         GC.start if (i % 50) == 49
+#       end
+#       :ok
+#     end
+#   end
+#   workers.each(&:take)   # aborts on 3.3/3.4, clean on 4.0+
+#
+# The cache fix is version-independent; this stress spec runs where
+# the runtime's Ractor GC is sound.
 RSpec.describe "Ractor support: the XPath AST cache under parallel workers",
-  if: defined?(Ractor) &&
+  if: defined?(Ractor) && RUBY_VERSION >= "4.0" &&
       !(RUBY_PLATFORM == "aarch64-mingw-ucrt" &&
         !defined?(Ractor.shareable_proc)) do
   before(:all) do
@@ -32,10 +53,6 @@ RSpec.describe "Ractor support: the XPath AST cache under parallel workers",
       Leptris::XML::XSLT, Leptris::XML::XPath, Leptris::XML::Document,
       Leptris::XML::FFI, Leptris::XML::EvaluationContext
     ].each(&:to_s)
-  end
-
-  def take(r)
-    r.respond_to?(:value) ? r.value : r.take
   end
 
   DOC = '<r><item id="1">a</item><item id="2">b</item><item id="3">c</item></r>'.freeze
@@ -77,12 +94,12 @@ RSpec.describe "Ractor support: the XPath AST cache under parallel workers",
       cache_worker(w, SHEET, DOC,
                    Ractor.make_shareable(worker_expressions(w)), 150)
     end
-    expect(workers.map { |r| take(r) }).to all(be(true))
+    expect(workers.map(&:value)).to all(be(true))
   end
 
   it "keeps compiled evaluations correct across concurrent cache evictions" do
     shared = Ractor.make_shareable(worker_expressions(0))
     workers = 4.times.map { cache_worker(1, SHEET, DOC, shared, 300) }
-    expect(workers.map { |r| take(r) }).to all(be(true))
+    expect(workers.map(&:value)).to all(be(true))
   end
 end
