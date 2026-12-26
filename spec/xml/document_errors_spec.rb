@@ -89,6 +89,31 @@ RSpec.describe "diagnostic severity (leptris#1749)" do
   end
 end
 
+RSpec.describe "malformed entity reference diagnostics (leptris-ruby#759)" do
+  it "records a fatal libxml2 diagnostic for a dropped bare &" do
+    doc = Leptris::XML.parse("<r>a & b</r>")
+    expect(doc.root.text).to eq("a  b")
+    expect(doc.errors.map(&:severity)).to eq([:fatal])
+    expect(doc.errors.first.message).to eq("xmlParseEntityRef: no name")
+  end
+
+  it "records one fatal diagnostic per dropped reference" do
+    doc = Leptris::XML.parse("<r>a &foo; b && c</r>")
+    expect(doc.errors.map(&:severity)).to eq([:fatal, :fatal, :fatal])
+    expect(doc.errors.map(&:message)).to eq(
+      ["Entity 'foo' not defined",
+       "xmlParseEntityRef: no name",
+       "xmlParseEntityRef: no name"]
+    )
+  end
+
+  it "recovers an out-of-bounds character reference as U+FFFD" do
+    doc = Leptris::XML.parse("<r>a &#x110000; b</r>")
+    expect(doc.root.text).to eq("a � b")
+    expect(doc.errors.map(&:severity)).to eq([:fatal])
+  end
+end
+
 RSpec.describe "html4 drops the XML-declaration prolog (leptris#1748)" do
   it "never doubles the declaration and never emits ???" do
     doc = Leptris::HTML.parse(
