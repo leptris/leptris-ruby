@@ -65,8 +65,12 @@ jobs:
           - os: windows-11-arm
             ruby-version: '4.1'
         include:
-          - { os: windows-latest, ruby-version: 'mswin-4.1' }
-          - { os: windows-11-arm, ruby-version: 'mswin-4.1' }
+          # `experimental` is an original matrix key: an include object
+          # that omits it yields an empty `matrix.experimental`, and
+          # `continue-on-error` rejects '' ("Unexpected value ''" — the
+          # job never starts). Carry it on every include row.
+          - { os: windows-latest, ruby-version: 'mswin-4.1', experimental: false }
+          - { os: windows-11-arm, ruby-version: 'mswin-4.1', experimental: false }
 
     steps:
     - uses: actions/checkout@v4
