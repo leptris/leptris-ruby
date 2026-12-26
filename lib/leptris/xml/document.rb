@@ -899,12 +899,14 @@ class Leptris::XML::Document
 
   # #1749: engine diag kind -> SyntaxError severity. FATAL = the
   # classes the strict lane raises on (element still open at EOF;
-  # unescaped '<' in text, engine >= 1.9.364); the recover-class
+  # unescaped '<' in text, engine >= 1.9.364; a dropped malformed
+  # entity reference, engine >= 1.10.15); the recover-class
   # records (stray close dropped/implicit close, duplicate attribute,
   # ...) and any future kind read :recoverable.
   DIAG_SEVERITY = {
     Leptris::XML::FFI::DIAG_KIND_UNCLOSED_ELEMENT => :fatal,
-    Leptris::XML::FFI::DIAG_KIND_UNESCAPED_LT => :fatal
+    Leptris::XML::FFI::DIAG_KIND_UNESCAPED_LT => :fatal,
+    Leptris::XML::FFI::DIAG_KIND_MALFORMED_ENTITY_REF => :fatal
   }.freeze
 
   # Recovered-parse diagnostics (leptris-ruby#465): nokogiri parity

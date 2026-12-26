@@ -1673,6 +1673,10 @@ attach_function :leptris_parse_string,
       # strict lane raises on; everything else reads :recoverable.
       DIAG_KIND_UNCLOSED_ELEMENT = 11
       DIAG_KIND_UNESCAPED_LT = 12 # engine >= 1.9.364 (#1748/#1749)
+      # engine >= 1.10.15 (leptris-ruby#759): a malformed entity
+      # reference the recover lane drops (libxml2 records its
+      # xmlParseEntityRef/CharRef FATAL message there).
+      DIAG_KIND_MALFORMED_ENTITY_REF = 13
 
       attach_function :leptris_document_parse_diag_count,
         [:leptris_document], :size_t
