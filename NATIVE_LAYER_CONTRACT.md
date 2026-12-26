@@ -40,6 +40,13 @@ LoadError.
   minor is a wrong-ABI load (the compiled-in RString layout changed
   in 3.2 — the 3.1 segfault class). An absent variant raises, and
   the top-level require falls back to the FFI face with a warning.
+- **A bundle is compiled by its own minor's interpreter.** Never
+  rename a bundle from another minor's toolchain into place: the
+  compiled-in layouts move with the minor (RString in 3.2;
+  `rb_data_type_t` grew `handle_weak_references` in 4.1, so a
+  3.3/4.0-built ext reads `flags` at the wrong offset and 4.1 raises
+  "Embeddable TypedData must be freed immediately" from the first
+  `TypedData_Make_Struct`).
 - The bundle resolves libleptris through the SAME candidate list as
   the FFI face (`lib_candidates`).
 
