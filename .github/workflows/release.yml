@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.3'
 
@@ -317,7 +317,7 @@ jobs:
       # is set up exactly once (re-setup hits an msys64 symlink
       # EEXIST), and a minor unavailable on a runner (3.3 on arm)
       # degrades to the loud FFI fallback for that cell only.
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         if: contains(matrix.platform, 'mingw') && (matrix.ruby-version || '3.3') != '3.3'
         with:
           ruby-version: '3.3'
@@ -327,7 +327,7 @@ jobs:
         if: contains(matrix.platform, 'mingw') && (matrix.ruby-version || '3.3') != '3.3'
         shell: bash
         continue-on-error: true
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         if: contains(matrix.platform, 'mingw') && (matrix.ruby-version || '3.3') != '3.4'
         with:
           ruby-version: '3.4'
@@ -337,7 +337,7 @@ jobs:
         if: contains(matrix.platform, 'mingw') && (matrix.ruby-version || '3.3') != '3.4'
         shell: bash
         continue-on-error: true
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         if: contains(matrix.platform, 'mingw') && (matrix.ruby-version || '3.3') != '4.0'
         with:
           ruby-version: '4.0'
@@ -375,7 +375,7 @@ jobs:
           done
           echo "All Windows DLLs export the versioned init symbols"
 
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby-version || '3.3' }}
           bundler-cache: true
@@ -390,7 +390,7 @@ jobs:
       # bullseye containers above (#2109 stage 2 — a host setup-ruby
       # build would bind the host's glibc, not the floor); these
       # host-side steps cover the darwin legs.
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
           ruby-version: '3.1'
@@ -398,7 +398,7 @@ jobs:
       - run: ruby ext/build_native_per_minor.rb
         if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         shell: bash
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
           ruby-version: '3.2'
@@ -406,7 +406,7 @@ jobs:
       - run: ruby ext/build_native_per_minor.rb
         if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         shell: bash
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
           ruby-version: '3.3'
@@ -414,7 +414,7 @@ jobs:
       - run: ruby ext/build_native_per_minor.rb
         if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         shell: bash
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
           ruby-version: '3.4'
@@ -427,7 +427,7 @@ jobs:
       # changed again). The builder compiles clean under 4.0 (verified
       # on the issue); without the bundle 4.0 silently falls back to
       # the FFI surface.
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
           ruby-version: '4.0'
@@ -439,7 +439,7 @@ jobs:
       # per-minor contract (the 4.0 RString layout change carried on).
       # setup-ruby resolves ruby-builder's newest 4.1 build: 4.1.0 GA
       # once it publishes (preview2 before that, #762).
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         if: runner.os != 'Windows' && matrix.platform != 'x86_64-linux-gnu'
         with:
           ruby-version: '4.1'
@@ -451,7 +451,7 @@ jobs:
       # the per-minor loop's last setup-ruby (4.1) left the job
       # without a bundler install (the 1.9.363.0 train: every
       # darwin/Linux leg died on Bundler::GemNotFound).
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         if: runner.os != 'Windows'
         with:
           ruby-version: ${{ matrix.ruby-version || '3.3' }}
@@ -828,7 +828,7 @@ jobs:
         with:
           ref: ${{ needs.bump.outputs.sha || needs.pin.outputs.sha }}
 
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.3'
           bundler-cache: true
@@ -902,7 +902,7 @@ jobs:
         with:
           ref: ${{ needs.bump.outputs.sha || needs.pin.outputs.sha }}
 
-      - uses: ruby/setup-ruby@master
+      - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.3'
 
