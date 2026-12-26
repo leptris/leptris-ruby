@@ -102,14 +102,17 @@ RSpec.describe "XSLT 3.0 completion (libleptris 1.9.33-1.9.43)" do
   end
 
   # Saxon-HE 12.7 parity, verified upstream (leptris/leptris#705
-  # fixed in 1.9.37): the no-template case emits EMPTY for BOTH
-  # dispositions (the report's "312" expectation for shallow-skip
-  # contradicted Saxon), and with a child template the unmatched
-  # siblings contribute nothing — their text nodes take the mode's
-  # disposition too.
+  # fixed in 1.9.37): shallow-skip processes nothing below an
+  # unmatched node — EMPTY for the no-template case (the report's
+  # "312" expectation contradicted Saxon) and only the matched hit
+  # with a child template. text-only-copy is the 1.0 built-in rule:
+  # unmatched elements apply templates to their children and text
+  # nodes are copied — the copied text lands at the TOP LEVEL of
+  # the result (leptris/leptris#2450: the document face used to drop
+  # it, which this pin had enshrined as EMPTY / hit-only).
   {
     "shallow-skip"   => { child: HITS_ONLY, none: EMPTY, root: %q[<?xml version="1.0"?><out/>] },
-    "text-only-copy" => { child: HITS_ONLY, none: EMPTY, root: %(<?xml version="1.0"?><out>312</out>) },
+    "text-only-copy" => { child: %(<?xml version="1.0"?>3<hit/>2), none: "312", root: %(<?xml version="1.0"?><out>312</out>) },
   }.each do |disposition, expected|
     it "applies xsl:mode on-no-match=\"#{disposition}\" (leptris/leptris#705)" do
       expect(transform(<<~XSL)).to eq(expected[:child])

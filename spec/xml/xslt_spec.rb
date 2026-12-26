@@ -93,6 +93,32 @@ RSpec.describe Leptris::XML::XSLT do
     style.apply_to(doc)
     expect(doc.to_xml(no_decl: true)).to eq(before)
   end
+
+  # leptris/leptris#2450 (engine 1.10.16): the document face carries
+  # the transform's top-level nodes. A value-of-only sheet used to
+  # answer an EMPTY document — apply_to(doc).to_xml was "" where
+  # serialize(doc) answered the text.
+  it "carries a value-of-only result as top-level text (leptris#2450)" do
+    xsl = described_class.parse(<<~XSL)
+      <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
+        <xsl:template match="/"><xsl:value-of select="count(//item)"/></xsl:template>
+      </xsl:stylesheet>
+    XSL
+    result = xsl.apply_to(doc)
+    expect(result.root).to be_nil
+    expect(result.to_xml).to eq("3")
+    expect(xsl.serialize(doc)).to eq("<?xml version=\"1.0\"?>\n3")
+  end
+
+  it "escapes top-level result text like element content (leptris#2450)" do
+    xsl = described_class.parse(<<~XSL)
+      <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
+        <xsl:template match="/"><xsl:value-of select="//item[1]"/></xsl:template>
+      </xsl:stylesheet>
+    XSL
+    source = Leptris::XML.parse("<catalog><item>a&lt;b &amp; c</item></catalog>")
+    expect(xsl.apply_to(source).to_xml).to eq("a&lt;b &amp; c")
+  end
 end
 
 RSpec.describe "libleptris 1.9.3 surface" do
