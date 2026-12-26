@@ -151,13 +151,20 @@ if RUBY_PLATFORM =~ /darwin/
   $LIBRUBYARG_SHARED = ""
   $LIBRUBYARG_STATIC = ""
 end
-if Gem.win_platform?
+if Gem.win_platform? && RUBY_PLATFORM !~ /mswin/
   # Windows names the artifact per Ruby minor, DOT-FREE (#227
   # fix): MRI derives the init symbol from the basename cut at
   # the first dot, so native_3_4.so needs Init_native_3_4
   # exported. GNU ld auto-exports only when no explicit export
   # is present — pin the export table with a .def file so the
   # wrapper init names are certain to be exported.
+  #
+  # The mingw toolchains only: MSVC's link.exe takes a module
+  # definition file through /DEF:, which mkmf already passes
+  # (-def:$(DEFFILE), naming this minor's TARGET_ENTRY), so a bare
+  # .def path in DLDFLAGS would be read as an input object there.
+  # On mswin the wrapper init names are exported by native.c's
+  # __declspec(dllexport).
   def_path = File.expand_path("native_exports.def", __dir__)
   File.write(def_path, <<~DEF)
     EXPORTS

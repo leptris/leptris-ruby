@@ -24,6 +24,18 @@ minor = RUBY_VERSION[/\A\d+\.\d+/]
 minor_us = minor.tr(".", "_")
 INIT_PREFIX = "Init_native_"
 
+# The make program is the building Ruby's, not a constant. mkmf's
+# Makefile follows the Ruby's own toolchain: an MSVC (mswin) Ruby
+# generates an nmake Makefile — `{$(*VPATH*)}.%s.%s:` inference
+# rules and `$(<:\=/)` substitutions — which GNU make rejects at
+# parse time ("target pattern contains no '%'"). setup-ruby exports
+# the right one for both Windows toolchains (MAKE=nmake for mswin,
+# MAKE=make for RubyInstaller's mingw), and a Ruby built elsewhere
+# still names its own in --with-make-prog.
+make = ENV["MAKE"] ||
+       RbConfig::CONFIG["configure_args"].to_s[/--with-make-prog=(\S+)/, 1]&.delete('"') ||
+       "make"
+
 Dir.chdir(ext_dir) do
   # aarch64-ucrt 1.9.221.0 shipped a DLL exporting only Init_native
   # because make reused a stale native.obj from a failed earlier
@@ -37,8 +49,8 @@ Dir.chdir(ext_dir) do
   system(RbConfig.ruby, "extconf.rb") or abort "extconf failed under #{RUBY_VERSION}"
   # mkmf's link binds the CURRENT Ruby's runtime DLL — exactly
   # what the versioned naming is for.
-  success = system("make")
-  abort "make failed under #{RUBY_VERSION}" unless success
+  success = system(make)
+  abort "#{make} failed under #{RUBY_VERSION}" unless success
   so = Dir.glob("native*.so").first
   abort "native bundle not produced under #{RUBY_VERSION}" unless so
   # Functional export gate: dlopen the built DLL and resolve the
