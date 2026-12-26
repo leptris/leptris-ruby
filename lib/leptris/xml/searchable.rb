@@ -347,15 +347,15 @@ module Leptris::XML::Searchable
     type = Leptris::XML::FFI.leptris_xpath_result_type(result_ptr)
     case type
     when Leptris::XML::FFI::XPATH_NODESET
-      # TODO.perf/22: materialize AND free in C — no Ruby
-      # AutoPointer + finalizer per xpath call. Qnil means an
-      # exotic kind needs the Ruby fallback per entry; the lazy
-      # path below keeps the handle.
-      if defined?(Leptris::XML::NATIVE_FAST)
-        nodes = Leptris::XML::Native.materialize_xpath(
-          document, result_ptr.address)
-        return Leptris::XML::NodeSet.new(document, nodes) if nodes
-      end
+      # leptris-ruby#775: stay LAZY. The native eager materialize
+      # (TODO.perf/22) minted one wrapper per row on every xpath call,
+      # so xpath(expr).size paid for the whole nodeset while moxml's
+      # wrapper — on this same binding — answered from the C count.
+      # NodeSet#size/length read leptris_xpath_result_count, and
+      # NodeSet#each/#to_a still take the one-crossing bulk
+      # materializer (TODO.perf/03), so iterate-every-row callers lose
+      # nothing (measured: 410 allocations -> 11 on a 400-row count;
+      # medium-doc xpath op 0.47x -> ahead of moxml).
       Leptris::XML::NodeSet.from_result(document, result_ptr)
     when Leptris::XML::FFI::XPATH_BOOLEAN
       v = Leptris::XML::FFI.leptris_xpath_result_boolean(result_ptr) != 0
