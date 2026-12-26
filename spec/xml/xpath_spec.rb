@@ -476,3 +476,40 @@ RSpec.describe "Searchable#at with namespace bindings (ruby#473)" do
     expect(doc.at("a.x")&.name).to eq("a")
   end
 end
+
+# leptris-ruby#775: Document#xpath answered .size only after
+# materializing every row wrapper (the native wrap_xpath_result eager
+# pass), while moxml's wrapper — on this same binding — counted from
+# the C result. The default path stays lazy now: size/length come from
+# the C count, and iteration still takes the one-crossing bulk
+# materializer.
+RSpec.describe "xpath result stays lazy until iterated (leptris-ruby#775)" do
+  let(:doc) { Leptris::XML.parse("<r>" + ("<item id='i'/>" * 400) + "</r>") }
+
+  it "answers size from the C count without minting a wrapper per row" do
+    # Warm the compiled-expression cache on a throwaway document: the
+    # measured call must hit an identity-cache-COLD document, or the
+    # document's wrapper cache hides the allocation the lazy count
+    # avoids.
+    Leptris::XML.parse("<r><item/></r>").xpath("//item")
+    cold = Leptris::XML.parse("<r>" + ("<item id='i'/>" * 400) + "</r>")
+    GC.start
+    before = GC.stat(:total_allocated_objects)
+    n = cold.xpath("//item").size
+    allocated = GC.stat(:total_allocated_objects) - before
+    expect(n).to eq(400)
+    # one wrapper per row would allocate hundreds; the lazy count
+    # allocates the NodeSet and a handful of bookkeeping objects.
+    expect(allocated).to be < 120
+  end
+
+  it "counts without consuming: iteration after size still yields the rows" do
+    set = doc.xpath("//item")
+    expect(set.size).to eq(400)
+    nodes = set.to_a
+    expect(nodes.size).to eq(400)
+    expect(nodes.first.name).to eq("item")
+    expect(nodes.first["id"]).to eq("i")
+    expect(set.size).to eq(400)
+  end
+end
