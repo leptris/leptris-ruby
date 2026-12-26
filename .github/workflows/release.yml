@@ -270,14 +270,17 @@ jobs:
           ruby ext/build_native_per_minor.rb
           EOF
           for minor in $(cat SUPPORTED_MINORS); do
-            # Ruby 4.1.0 is released (2026-12-25, #762), but
-            # docker-library/ruby still publishes only the 4.1-rc-*
-            # tags (same 4.1 ABI) — move to ruby:4.1-* when the
-            # stable images land.
+            # 4.1 is a released minor (4.1.0 final, 2026-12-25), so it
+            # rides the stable docker-library tags like every other
+            # minor. The 4.1-rc-* tags this loop used while 4.1 was a
+            # prerelease are pre-final and are withdrawn once the
+            # stable tags land — a train that still names them fails
+            # here, at the per-minor loop (#763). Like 4.0, 4.1 has no
+            # bullseye image, so both ride bookworm (same GLIBC_2.34
+            # caveat as 4.0 above).
             case "${minor}" in
-              4.0) image='ruby:4.0-bookworm' ;;
-              4.1) image='ruby:4.1-rc-bookworm' ;;
-              *)   image="ruby:${minor}-bullseye" ;;
+              4.0|4.1) image="ruby:${minor}-bookworm" ;;
+              *)       image="ruby:${minor}-bullseye" ;;
             esac
             docker run --rm \
               -v "$PWD:/work" \
@@ -534,18 +537,13 @@ jobs:
           # ruby#645: the minor list is SUPPORTED_MINORS (the repo
           # SSOT) — never a literal here.
           for minor in $(cat SUPPORTED_MINORS); do
-            # Ruby 4.1.0 is released (2026-12-25, #762), but
-            # docker-library/ruby still publishes only the 4.1-rc-*
-            # alpine tag (same 4.1 ABI) — move to ruby:4.1-alpine when
-            # the stable image lands.
-            case "${minor}" in
-              4.1) image='ruby:4.1-rc-alpine' ;;
-              *)   image="ruby:${minor}-alpine" ;;
-            esac
+            # 4.1 is a released minor (4.1.0 final, 2026-12-25): the
+            # stable ruby:4.1-alpine tag replaces the 4.1-rc-alpine
+            # image this loop used while 4.1 was a prerelease (#763).
             docker run --rm \
               -v "$PWD:/work" \
               -w /work \
-              "${image}" sh -c '
+              "ruby:${minor}-alpine" sh -c '
                 set -eux
                 apk add --no-cache build-base bash git make
                 git config --global --add safe.directory /work
@@ -708,14 +706,11 @@ jobs:
           ruby ext/build_native_per_minor.rb
           EOF
           for minor in $(cat SUPPORTED_MINORS); do
-            # Ruby 4.1.0 is released (2026-12-25, #762), but
-            # docker-library/ruby still publishes only the 4.1-rc-*
-            # tags (same 4.1 ABI) — move to ruby:4.1-* when the
-            # stable images land.
-            case "${minor}" in
-              4.1) image="ruby:4.1-rc-${family}" ;;
-              *)   image="ruby:${minor}-${family}" ;;
-            esac
+            # 4.1 is a released minor (4.1.0 final, 2026-12-25): the
+            # stable ruby:4.1-<family> tag replaces the 4.1-rc-<family>
+            # image this loop used while 4.1 was a prerelease — the rc
+            # tags are withdrawn once the stable ones land (#763).
+            image="ruby:${minor}-${family}"
             docker run --rm \
               --platform '${{ matrix.qplatform }}' \
               -v "$PWD:/work" \
