@@ -7,16 +7,44 @@
   loaded, the Ruby ≥ 4.0 Ractor stress spec included. The
   published-gem smoke (`gem-smoke.yml`) gains Ruby 4.1 legs (ubuntu
   x64 + arm64, macOS) so the shipped `native_4_1` bundle is exercised
-  from rubygems, not only by the build matrix. README states the
-  supported set (MRI 3.1–4.1) and the two 4.1 install notes. Still
-  upstream-gated and tracked in #762: Windows 4.1 legs (RubyInstaller
-  publishes no 4.1 ucrt build; 4.1.0's official Windows binaries are
-  mswin), stable `ruby:4.1-*` docker tags (docker-library publishes
-  `4.1-rc-*`), and `ffi` 4.1 platform gems (1.17.4 caps at
+  from rubygems, not only by the build matrix, and the Windows test
+  matrix gains `mswin-4.1` legs (Ruby 4.1 on Windows is the MSVC
+  build). README states the supported set (MRI 3.1–4.1) and the two
+  4.1 install notes. Still upstream-gated: the Windows 4.1 platform
+  gem (RubyInstaller publishes no 4.1 ucrt build; 4.1.0's official
+  Windows binaries are mswin, a different ABI from the mingw-ucrt
+  platform gems), stable `ruby:4.1-*` docker tags (docker-library
+  publishes `4.1-rc-*`), and `ffi` 4.1 platform gems (1.17.4 caps at
   `< 4.1.dev`, so a 4.1 install builds ffi from source).
 
 ### Fixed
 
+- **Dropped documents release their pages at GC — the release path was
+  never the defect (leptris-ruby#778; fixed in the engine, rides the
+  next engine pin).** `Document.parse`'s NATIVE_FAST lane attaches the
+  `@doc_handle` TypedData to the wrapper and its `dh_free` calls
+  `leptris_document_free` for every collected document (traced 1:1
+  against parses on Ruby 4.0.7; one engine allocation and one free per
+  document through the public allocator hooks, live bytes back at 0
+  after every round, `ObjectSpace` counts at 0). What grew was RSS:
+  each parse owns one arena span (~167 KB for a 1.2 KB document, ~100x
+  its input), the engine's recycle tiers park at most 8 small spans per
+  thread and 4 blocks process-wide, and every span beyond that went
+  back to libc, which keeps freed 48KB+ spans resident without reusing
+  them — a plain `malloc`/`free` loop of the same shape reproduces the
+  growth with no leptris in the process, and `mmap`/`munmap` of the
+  same shape is flat. The fix is in the engine (leptris/leptris):
+  document-scale spans are taken anonymous-mmap and the ones that
+  cannot be parked are munmapped, so RSS follows the live document set
+  (standalone 200-docs/round loop: 38.9 MB -> 1.7 MB; 1000/round:
+  110 MB -> 1.6 MB; the explicit-`#free` lane is unchanged). This
+  gem's side is the regression gate: `spec/xml/memory_spec.rb` now
+  pins that no wrapper, lifetime handle or engine document survives a
+  collected batch, and — once the engine pin reaches the release
+  carrying the fix — that the dropped documents' RSS growth over 6
+  rounds of 200 documents stays under 8 MB (pre-fix 22.9 MB, post-fix
+  0). The RSS example skips on engine <= 1.10.16 with the reason
+  named, so it flips green with the pin bump and needs no edit.
 - **An absorbed source document is released again (leptris-ruby#704).**
   `Document#free`, the native handle's dfree and the no-native
   finalizer all skipped the engine for an absorbed source (the #386
