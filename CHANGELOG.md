@@ -1,5 +1,66 @@
 ## [Unreleased]
 
+### Changed — the release train moves to the org-owned workflow
+
+- **The release train is now `leptris/.github`'s reusable
+  `native-gem-release.yml` (leptris/.github#1).** `release.yml` is a thin
+  `workflow_call` caller (`workflow_dispatch` + `next_version`, the
+  auto-release push on `version.rb`, one global `release` concurrency
+  group with `cancel-in-progress: false`); the bump, the tag, the plan,
+  the docker toolchain resolution, every build cell, the assemble + gates,
+  the pre-publish verify and the publish + GitHub release live once, in
+  the org repo. Two new lanes ride with it: `release-dryrun.yml`
+  (`publish: false`, on every PR touching the release machinery) and
+  `gem-smoke.yml` on `workflow_run: [release]` — the published-gem smoke
+  used to be dispatch-only, so nobody smoked a release unless they
+  remembered to.
+- **One file now owns the platform list, the per-platform Ruby minors and
+  the glibc floors: `lib/leptris/supported.rb`.** The plan job reads it
+  (`Leptris::Supported.platforms` / `.minors_for` / `.glibc_floor_for`);
+  the Rakefile, every packaging task and every publish gate consume its
+  outputs. The hand-written `platforms = [...]` array and every
+  workflow-inline minor list are gone. `SUPPORTED_MINORS` stays as a
+  convenience alias, spec-pinned to `Supported::DEFAULT_MINORS`.
+- **`ppc64le-linux-gnu` is renamed to the canonical
+  `powerpc64le-linux-gnu`.** `Gem::Platform.new("ppc64le-linux-gnu") ===
+  Gem::Platform.new("powerpc64le-linux-gnu")` is `false`, so a real
+  POWER8+ LE host never selected that gem and silently fell back to the
+  source gem. `s390x-linux-gnu` joins the matrix beside the existing
+  `s390x-linux-musl` (14 platform gems + the ruby variant).
+- **The Rake surface the workflow calls is new and shared**:
+  `rake compile` (engine + this ruby's bundle), `rake native:ext`
+  (extension only, against the engine already in the workspace — it runs
+  with default gems only, so the Rakefile now loads without bundler or
+  rspec), `rake gem:pack:<canonical-platform>` (no compile, from the
+  staged `lib/`, fetching the pinned sources itself) and `rake gem:source`
+  (the sdist). `rakelib/native.rake` owns them; `rake gem:native:<plat>`
+  and `rake platform:<plat>` still work and share the same spec builders.
+- **The ruby-platform gem ships as the sdist it was always documented to
+  be** (docs/adr/0006-ruby-variant-policy.md): engine + utf8proc + ext
+  sources, compiled at install, no vendored binaries. The shared
+  `build-source` cell has no cross-platform binaries to gather, so the
+  1.10.x ruby gem's `lib/leptris/vendor/` tree does not ride it;
+  `rake platform:any gem` still builds that shape for the TruffleRuby /
+  JRuby source-install legs in `build.yml`. JRuby (no mkmf) therefore
+  needs `LEPTRIS_LIB_PATH` or a system `libleptris` again.
+- **Platform gems no longer ship the unversioned `native.<ext>`.** The
+  loader has no unversioned fallback by contract (NATIVE_LAYER_CONTRACT
+  §2 — a bundle built by another minor is a wrong-ABI load), so it was
+  dead weight with a wrong-ABI hazard attached. They also stop carrying
+  `leptris.gemspec` inside the archive (the gemspec's own `__FILE__`
+  exclusion now actually takes effect, because the packaging tasks load it
+  by absolute path; RubyGems ships the spec as `metadata.gz` regardless).
+- **Windows carries no 4.1 native bundle — recorded as a decision** in
+  `lib/leptris/supported.rb`: Ruby 4.1 on Windows is the MSVC mswin build
+  (a different ABI from the mingw-ucrt gems) and RubyInstaller publishes
+  no 4.1 ucrt build, so a Windows 4.1 host compiles at install. The
+  `mswin-4.1` legs in `build.yml` keep proving that path.
+- **`scripts/gem_verify.rb`** (new) asserts the packaging doctrine and the
+  riding native layer on the INSTALLED gem; `scripts/gem_smoke.rb` now
+  bootstraps the `ffi` runtime dependency (the shared harness installs
+  with `--local --force`, no dependency resolution) and fails when a
+  platform gem's native layer does not ride.
+
 ### Supported runtimes
 
 - **Ruby 4.1.0 GA is verified (#762).** The full suite is green on

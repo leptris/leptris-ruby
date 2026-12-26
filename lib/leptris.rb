@@ -26,6 +26,11 @@ module Leptris
   autoload :HTML, "leptris/html"
   autoload :HTML4, "leptris/html"
   autoload :HTML5, "leptris/html"
+  # The release train's single source of truth: the canonical platform
+  # list, each platform's ruby minors, and the gnu glibc floors
+  # (leptris/.github#1). Specs, scripts/gem_verify.rb and the Rakefile all
+  # read this one file.
+  autoload :Supported, "leptris/supported"
 end
 
 # Eager library resolution (issue leptris-ruby#49): resolve the

@@ -6,6 +6,14 @@
 # when the platform ships it. Also guards the #318 class: the
 # NODE_* constants must exist in the shipped layer (a packaging
 # skew surfaces as a NameError on first use, not at require).
+#
+# The shared harnesses install this gem with `gem install --local --force`
+# (leptris/.github native_install_smoke.sh) — no dependency resolution — so
+# the runtime dependency (ffi) may be absent, or present-but-inert on Ruby
+# >= 4.1 (ffi's platform gems cap required_ruby_version below it). Make it
+# loadable before requiring leptris.
+require_relative "gem_bootstrap"
+LeptrisGemBootstrap.load_ffi!
 require "leptris"
 
 abort "SMOKE FAIL: leptris did not define Leptris::VERSION" unless defined?(Leptris::VERSION)
@@ -36,4 +44,16 @@ raise "rng report shape" unless rng.validate_report(rng_doc).is_a?(Array)
 raise "NODE constants" unless Leptris::XML::FFI::NODE_ELEMENT
 
 layer = defined?(Leptris::XML::NATIVE_FAST) ? "native" : "ffi"
+
+# A PLATFORM gem carries a bundle for every minor lib/leptris/supported.rb
+# declares, so THIS ruby's bundle must activate — a silent fallback ships
+# the native read layer dead (the ruby#645 class). The ruby-platform gem
+# compiles at install and falls back to FFI by contract when no toolchain
+# is present, so the assertion is platform-gem only.
+loaded = Gem.loaded_specs["leptris"]
+if loaded && !loaded.platform.to_s.eql?("ruby") && layer != "native"
+  abort "SMOKE FAIL: the native read layer did not ride on ruby " \
+        "#{RUBY_VERSION} (#{loaded.full_name}) — the FFI surface took the load"
+end
+
 puts "SMOKE OK (#{layer} layer)"

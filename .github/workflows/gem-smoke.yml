@@ -1,87 +1,44 @@
+# The post-publish smoke (leptris/.github issue #1): installs the
+# PUBLISHED gem from rubygems.org on every platform/minor the SSOT
+# (lib/leptris/supported.rb) declares — host runners for darwin/mingw,
+# containers (qemu where emulated) for linux — and round-trips it with
+# scripts/gem_smoke.rb. One row per (platform, minor): 3.1 through 4.1 on
+# every linux/darwin platform, the 3.3/3.4/4.0 and 3.4/4.0 Windows sets the
+# mingw gems carry.
+#
+# A reusable workflow cannot be triggered by workflow_run, so this caller
+# owns the trigger; `workflows: [release]` matches the release caller's
+# `name:`. It used to be dispatch-only, which meant nobody smoked a
+# published release unless they remembered to (leptris/.github#1
+# misalignment 10).
 name: gem-smoke
 
-# Post-publish guard (the teptris-ruby template): install the
-# PUBLISHED gem from rubygems on every released platform/Ruby and
-# round-trip it. Catches what build+test cannot: packaging skew,
-# platform-gem resolution, native-layer loading on user toolchains.
-# The round-trip covers the RNG faces (validate_errors/report) and
-# asserts the NODE_* constants ship in the Ruby layer (#318 class).
-
 on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
   workflow_dispatch:
     inputs:
       version:
-        description: 'Published version to smoke (defaults to latest)'
+        description: 'Published version to smoke (default: latest on rubygems.org)'
         type: string
         required: false
+        default: ''
+      ref:
+        description: 'Commit carrying scripts/gem_smoke.rb (default: the default branch head)'
+        type: string
+        required: false
+        default: ''
 
-concurrency:
-  group: 'gem-smoke-${{ inputs.version || github.ref }}'
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
   smoke:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # 3.1/3.2 first-class: the shipped per-minor bundles are
-          # ABI-gated per minor (ruby#476 — 1.9.356-362 shipped a
-          # 3.1-incompatible bundle that the smoke never exercised).
-          - os: ubuntu-latest
-            ruby-version: '3.1'
-          - os: ubuntu-latest
-            ruby-version: '3.2'
-          - os: macos-latest
-            ruby-version: '3.1'
-          - os: ubuntu-latest
-            ruby-version: '3.3'
-          - os: ubuntu-24.04-arm
-            ruby-version: '3.3'
-          - os: macos-latest
-            ruby-version: '3.3'
-          - os: macos-15-intel
-            ruby-version: '3.3'
-          - os: windows-latest
-            ruby-version: '3.3'
-          - os: windows-latest
-            ruby-version: '3.4'
-          - os: windows-latest
-            ruby-version: '4.0'
-          # Ruby 4.1 (4.1.0 GA, leptris-ruby#762): the platform gems
-          # ship native_4_1, so the published-gem guard installs on 4.1
-          # too. The install builds ffi from source there until ffi
-          # publishes 4.1 platform gems (1.17.4 caps < 4.1.dev).
-          # No Windows 4.1 row — the Windows platform gems carry no
-          # 4.1 bundle yet (RubyInstaller has no 4.1 ucrt build; the
-          # 4.1.0 official Windows build is mswin), so a Windows 4.1
-          # install compiles from source instead of installing a
-          # prebuilt gem.
-          - os: ubuntu-latest
-            ruby-version: '4.1'
-          - os: ubuntu-24.04-arm
-            ruby-version: '4.1'
-          - os: macos-latest
-            ruby-version: '4.1'
-          - os: windows-11-arm
-            ruby-version: '3.4'
-          - os: windows-11-arm
-            ruby-version: '4.0'
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: ${{ matrix.ruby-version }}
-
-      - name: Install published gem
-        env:
-          SMOKE_VERSION: ${{ inputs.version }}
-        shell: bash
-        run: |
-          gem install leptris --no-document ${SMOKE_VERSION:+-v "$SMOKE_VERSION"}
-
-      - name: Round-trip the installed gem
-        shell: bash
-        run: ruby scripts/gem_smoke.rb
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    uses: leptris/.github/.github/workflows/native-gem-smoke.yml@main
+    with:
+      gem: leptris
+      version: ${{ inputs.version || '' }}
+      ref: ${{ inputs.ref || github.event.workflow_run.head_sha || github.sha }}
+    secrets: inherit

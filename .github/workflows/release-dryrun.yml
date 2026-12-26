@@ -1,0 +1,46 @@
+# The release rehearsal lane (leptris/.github issue #1): `publish: false`
+# runs the whole shared matrix — plan, toolchain, build, assemble, verify —
+# with no bump, no tag, no push, no release. Fires on every PR that touches
+# the release machinery; can also be dispatched by hand on a branch.
+name: release-dryrun
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/release*.yml'
+      - '.github/workflows/gem-smoke.yml'
+      - 'lib/leptris/supported.rb'
+      - 'lib/leptris/version.rb'
+      - 'Rakefile'
+      - 'rakelib/**'
+      - 'ext/**'
+      - 'scripts/gem_smoke.rb'
+      - 'scripts/gem_verify.rb'
+      - 'leptris.gemspec'
+  workflow_dispatch:
+
+concurrency:
+  group: release-dryrun-${{ github.ref }}
+  cancel-in-progress: true
+
+# The called workflow's own jobs request these (bump: contents + PR write;
+# publish: contents + id-token write) and GitHub rejects a cross-repo
+# reusable-workflow call whose called-job permissions exceed the caller's —
+# a read-only block here fails the run at startup. Dry runs never reach the
+# write steps (`publish: false` skips them).
+permissions:
+  contents: write
+  id-token: write
+  pull-requests: write
+  actions: read
+
+jobs:
+  release:
+    uses: leptris/.github/.github/workflows/native-gem-release.yml@main
+    with:
+      gem: leptris
+      engine_repo: leptris/leptris
+      engine_version: '1.10.16'
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      publish: false
+    secrets: inherit

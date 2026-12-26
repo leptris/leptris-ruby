@@ -1,23 +1,44 @@
 # frozen_string_literal: true
 
-require "bundler/gem_tasks"
-require "rspec/core/rake_task"
+# The org release train runs some of these tasks with DEFAULT GEMS ONLY
+# (docs/ruby-native-release.md in leptris/.github): `rake native:ext` runs
+# on a bare setup-ruby ruby in the host build cells, and a docker cell's
+# Bundler may be unusable on an older minor. So the Rakefile must LOAD
+# without bundler or rspec present — each optional task degrades loudly
+# instead of taking the whole file down.
+begin
+  require "bundler/gem_tasks"
+rescue LoadError
+  warn "leptris: bundler unavailable — rake build/install are not defined"
+end
 
-RSpec::Core::RakeTask.new(:spec)
+begin
+  require "rspec/core/rake_task"
+  RSpec::Core::RakeTask.new(:spec)
+
+  task spec: :compile unless ENV.key?("LEPTRIS_LIB_PATH")
+
+  task default: :spec
+rescue LoadError
+  warn "leptris: rspec unavailable — rake spec is not defined"
+end
 
 # Pin for `rake compile` and the platform-gem builds. Keep in lockstep
 # with .github/workflows/build.yml (which calls `rake compile`) and the
 # CHANGELOG when libleptris releases.
 LIBLEPTRIS_VERSION = "1.10.16"
 
-# THE SSOT for the per-minor native bundle list (ruby#645): one line,
-# space-separated, consumed by the Rakefile, the per-minor builder's
-# callers, and the release workflow's container loops + publication
-# gates (`cat SUPPORTED_MINORS`). A minor joins here and every
-# platform's matrix covers it; it leaves here and every gate stops
-# requiring it. NO OTHER COPY of this list may exist in this repo.
-SUPPORTED_RUBY_MINORS = File.read("SUPPORTED_MINORS").split.freeze
-SUPPORTED_RUBY_MINORS_US = SUPPORTED_RUBY_MINORS.map { |v| v.tr(".", "_") }.freeze
+# THE SINGLE SOURCE OF TRUTH for the per-minor native bundle list AND the
+# platform set is lib/leptris/supported.rb (leptris/.github#1): the
+# packaging tasks in rakelib/native.rake, the release train's plan job and
+# every publish gate read it. A minor joins there and every platform's
+# matrix covers it; it leaves there and every gate stops requiring it.
+# NO OTHER COPY of either list may exist in this repo — the SUPPORTED_MINORS
+# file stays as a convenience alias, spec-pinned to the constant below.
+$LOAD_PATH.unshift(File.expand_path("lib", __dir__)) unless
+  $LOAD_PATH.include?(File.expand_path("lib", __dir__))
+require "leptris/supported"
+SUPPORTED_RUBY_MINORS = Leptris::Supported::DEFAULT_MINORS
 # Vendored alongside libleptris for fn:normalize-unicode (TODO
 # .restructure/20): built per platform with a RELOCATABLE @rpath
 # install name, loaded by ffi.rb before libleptris so the
@@ -57,50 +78,16 @@ def sign_darwin_binaries(*bins)
 end
 
 task :compile do
-  # GitHub tarball downloads intermittently return a non-gzip body
-  # (rate-limit/redirect HTML) — the piped curl|tar form then fails
-  # with "not in gzip format" and takes the leg down. Download to a
-  # file with retries, validate the gzip magic, extract from the
-  # file.
-  # Whole-cycle retry: a truncated body can still start with the
-  # gzip magic (Windows runners) and only fail at tar EOF — refetch
-  # on any failure in the chain rather than trusting curl's exit
-  # code alone.
-  fetch_tarball = lambda do |url, dest_dir|
-    attempts = 0
-    begin
-      attempts += 1
-      tgz = File.join(Dir.tmpdir, "leptris-#{Time.now.to_i}-#{rand(1e9)}.tgz")
-      begin
-        sh "curl -sfL --retry 4 --retry-delay 2 --retry-all-errors -o #{tgz} #{url}"
-        magic = File.binread(tgz, 2)
-        unless magic.bytes == [0x1f, 0x8b]
-          raise "downloaded #{url} is not gzip (got #{magic.bytes.inspect})"
-        end
-        # GNU tar (Git-bundled, Windows) parses D:/... as a
-        # REMOTE host spec ("Cannot connect to D:") — the piped
-        # form never had a file argument, so this only surfaces
-        # with -o. --force-local is GNU tar; bsdtar (macOS) and
-        # plain GNU tar (linux) don't need it but tolerate being
-        # skipped.
-        local_flag = Gem.win_platform? ? " --force-local" : ""
-        sh "tar#{local_flag} -xzf #{tgz} -C #{dest_dir} --strip-components=1"
-      ensure
-        File.delete(tgz) if File.exist?(tgz)
-      end
-    rescue StandardError => e
-      raise if attempts >= 3
-      warn "tarball fetch attempt #{attempts} failed (#{e.message}); retrying"
-      retry
-    end
-  end
-
-  version = ENV.fetch("LIBLEPTRIS_VERSION", LIBLEPTRIS_VERSION)
-  build = File.expand_path("tmp/libleptris-#{version}", __dir__)
+  # The engine pin and the source fetch live in rakelib/native.rake so the
+  # packaging tasks (which start from a pristine checkout) share ONE
+  # implementation of the retry/validate dance. ENGINE_VERSION /
+  # ENGINE_REPO (the org release train's inputs) override the pin above.
+  version = LeptrisRelease.engine_version
+  build = LeptrisRelease.engine_source_dir(version)
   rm_rf(build)
   mkdir_p(build)
-  fetch_tarball.call(
-    "https://api.github.com/repos/leptris/leptris/tarball/v#{version}", build)
+  LeptrisRelease.fetch_tarball(
+    "https://api.github.com/repos/#{LeptrisRelease.engine_repo}/tarball/v#{version}", build)
 
   # NOTE: 32-bit ARM (armv7) WAS an engine port task — the round-19
   # ABI asserts pin layouts to 8-byte-pointer sizes and correctly
@@ -112,25 +99,14 @@ task :compile do
   # the emulated-leg smoke validates whatever the engine provides.
 
   # utf8proc: shared build only, @rpath install name, local prefix.
-  u8_dir = File.expand_path("tmp/utf8proc-#{UTF8PROC_VERSION}", __dir__)
+  u8_dir = LeptrisRelease.utf8proc_source_dir
   u8_prefix = File.join(u8_dir, "prefix")
   rm_rf(u8_dir)
   mkdir_p(u8_dir)
-  # The releases/download asset URL is a CDN edge path — a stale 504
-  # there poisons EVERY CI lane at once (2026-11-08: all 19 lanes died
-  # on it while the rest of GitHub stayed healthy). The codeload
-  # archive of the same tag serves identical bytes from a different
-  # path: try the asset first, fall back when it exhausts its retries.
-  begin
-    fetch_tarball.call(
-      "https://github.com/JuliaStrings/utf8proc/releases/download/v#{UTF8PROC_VERSION}/utf8proc-#{UTF8PROC_VERSION}.tar.gz",
-      u8_dir)
-  rescue StandardError
-    warn "releases/download URL failed — falling back to codeload"
-    fetch_tarball.call(
-      "https://codeload.github.com/JuliaStrings/utf8proc/tar.gz/refs/tags/v#{UTF8PROC_VERSION}",
-      u8_dir)
-  end
+  # The asset-then-codeload fallback and the whole retry/validate dance
+  # live in rakelib/native.rake: the packaging tasks fetch the same pinned
+  # sources when they start from a pristine checkout.
+  LeptrisRelease.fetch_utf8proc_source!
   sh "cmake -B #{u8_dir}/build -S #{u8_dir} -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DUTF8PROC_ENABLE_TESTING=OFF"
   sh "cmake --build #{u8_dir}/build --config Release -j 4"
   sh "cmake --install #{u8_dir}/build --prefix #{u8_prefix}"
@@ -139,49 +115,11 @@ task :compile do
   # platform gems and the ruby source gem — carries the full
   # engine + utf8proc + ext sources so users can recompile; the
   # ruby variant additionally compiles at install (extconf.rb
-  # orchestrates these trees). Staged under vendor-src/ at build
-  # time (gitignored); binary dirs excluded.
-  vsrc = File.expand_path("vendor-src", __dir__)
-  rm_rf(vsrc)
-  mkdir_p(vsrc)
-  {
-    build => File.join(vsrc, "libleptris"),
-    u8_dir => File.join(vsrc, "utf8proc"),
-  }.each do |src, dest|
-    cp_r(File.join(src, "."), dest)
-    # Build byproducts (the cmake tree and the install prefix
-    # carry symlinks + binaries — source only).
-    rm_rf([File.join(dest, "build"), File.join(dest, "prefix")])
-  end
-
-  # Rebuild notes ride every gem beside the sources (packaging
-  # doctrine): the exact pins and the commands to reproduce the
-  # vendored libraries. The ruby variant's extconf runs these
-  # trees automatically at install time.
-  File.write(File.join(vsrc, "README.md"), <<~README)
-    Sources vendored in this gem (recompile rights; the ruby
-    variant builds them at install via extconf.rb):
-
-    - libleptris v#{LIBLEPTRIS_VERSION}
-    - utf8proc v#{UTF8PROC_VERSION}
-
-    Rebuild by hand:
-
-        cmake -B vendor-src/utf8proc/build -S vendor-src/utf8proc \
-          -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
-          -DUTF8PROC_ENABLE_TESTING=OFF
-        cmake --build vendor-src/utf8proc/build --config Release
-        cmake --install vendor-src/utf8proc/build --prefix <prefix>
-
-        cmake -B vendor-src/libleptris/build -S vendor-src/libleptris \
-          -DCMAKE_BUILD_TYPE=Release \
-          -DLEPTRIS_BUILD_SHARED=ON -DLEPTRIS_BUILD_STATIC=OFF \
-          -DBUILD_TESTING=OFF -DLEPTRIS_BUILD_CLI=OFF \
-          -DLEPTRIS_BUILD_BENCHMARKS=OFF -DLEPTRIS_BUILD_MAN_PAGES=OFF \
-          -DLEPTRIS_ENABLE_UTF8PROC=ON \
-          -DCMAKE_PREFIX_PATH=<utf8proc-prefix>
-        cmake --build vendor-src/libleptris/build --config Release
-  README
+  # orchestrates these trees). Staged under vendor-src/ from the trees
+  # fetched above (gitignored); binary dirs excluded. The staging + the
+  # rebuild notes live in rakelib/native.rake so gem:pack / gem:source
+  # (which start from a pristine checkout) share this one implementation.
+  LeptrisRelease.stage_vendor_sources!(engine_dir: build, u8_dir: u8_dir)
 
   # libleptris 1.9.18's xslt_functions.c:270 assigns LeptrisElement
   # to LeptrisNodeRef — GCC 14 (Alpine/musl) makes incompatible
@@ -236,8 +174,12 @@ task :compile do
   # every PGO round beating every baseline round). Train via the CLI
   # over the tarball's XML corpus. Windows keeps the plain build —
   # MSVC PGO is inherently LTCG and these gems link the DLL as-is.
-  # LEPTRIS_PGO=0 escapes to the single-stage build.
-  pgo = ENV["LEPTRIS_PGO"] != "0" && !Gem.win_platform?
+  # LEPTRIS_PGO=0 escapes to the single-stage build, and so does QEMU:
+  # the org release train sets it inside an emulated cell (build-qemu),
+  # where the instrumented build + corpus run cost 10-20x — the plain
+  # single-stage library ships there instead, byte-for-byte the same code.
+  pgo = ENV["LEPTRIS_PGO"] != "0" && ENV["QEMU"].to_s.empty? &&
+        !Gem.win_platform?
   if pgo
     # The trainer is disposable infrastructure — an engine-side
     # trainer break (e.g. leptris/leptris#1204: GCC LTO internalizes
@@ -345,92 +287,17 @@ task :compile do
   end
   puts "Vendored #{File.basename(lib)} + #{File.basename(u8_lib)} into lib/"
 
-  # Opt-in native read layer ext (#185): built and vendored beside
-  # the library — no compile at install; resolves libleptris at
-  # require time via dlsym.
-  if Gem.win_platform?
-    # #207: a PE DLL cannot leave Ruby imports unresolved — it
-    # binds the build Ruby's x64-ucrt-rubyNNN.dll. The Windows
-    # gems therefore ship one DLL per supported Ruby minor
-    # (native-<minor>.so), and native_layer picks by RUBY_VERSION
-    # (#227). Local compile builds just the current minor's DLL;
-    # the release workflow runs the build script under 3.3/3.4/
-    # 4.0 to produce the full set.
-    sh "#{RbConfig.ruby} ext/build_windows_native.rb"
-  elsif %w[ruby truffleruby].include?(RUBY_ENGINE)
-    ext_dir = "ext/leptris/native"
-    Dir.chdir(ext_dir) do
-      # Packaging restores the job Ruby after the per-minor release loop.
-      # Rebuild even when native.o is newer: it may use another Ruby's headers.
-      sh RbConfig.ruby, "extconf.rb"
-      if RUBY_PLATFORM =~ /darwin/
-        # Link the bundle ourselves: mkmf snapshots LIBRUBYARG from
-        # RbConfig at require time, so setup-ruby's shared-libruby
-        # rubies record their absolute hostedtoolcache path in the
-        # bundle (shipped broken through 1.9.36x, #1739) and no
-        # post-require clearing can stop it. Compile via the
-        # Makefile, link with pure -undefined dynamic_lookup (Ruby
-        # symbols resolve from the loading interpreter) and a
-        # conservative deployment target.
-        sh "make -B native.o"
-        sh "cc -dynamic -bundle -undefined dynamic_lookup " \
-           "-mmacosx-version-min=#{ENV['MACOSX_DEPLOYMENT_TARGET'] || '11.0'} " \
-           "-o native.bundle native.o"
-      else
-        # #207: the darwin contract on Linux too — mkmf's `make`
-        # linked libruby.so.3.3 (plus a runner runpath), which
-        # failed to load on 3.4/4.0. Link WITHOUT libruby while
-        # keeping the building Ruby's header ABI: rb_* resolve from
-        # the loading interpreter at dlopen (static rubies export
-        # their symbols via -rdynamic, like any extension .so).
-        sh "make -B native.o"
-        sh "#{RbConfig::CONFIG['CC']} -shared -fPIC -o native.so native.o"
-      end
-      # Guard the linkage contract at the build chokepoint (#1739):
-      # no libruby reference, allowlisted load commands on darwin.
-      sh "#{RbConfig.ruby} ../../check_bundle_linkage.rb " \
-         "#{RUBY_PLATFORM =~ /darwin/ ? 'native.bundle' : 'native.so'}"
-    end
-    bundle = Dir.glob("#{ext_dir}/native.{bundle,so,dll}").first
-    if bundle.nil?
-      # Engines without an MRI C-ext toolchain (JRuby's mkmf is a
-      # stub): no native layer here — the FFI surface + vendored
-      # binaries apply (the sdist extconf mirrors this gate).
-      raise "native layer bundle not found after build" if
-        %w[ruby truffleruby].include?(RUBY_ENGINE)
-      warn "leptris: #{RUBY_ENGINE} — no native layer in rake compile"
-    else
-      if RUBY_PLATFORM =~ /darwin/
-        # Build-log proof of the linkage contract: libSystem only.
-        puts `otool -L #{bundle}`
-      end
-      # Atomic replace: overwriting a bundle another process still
-      # has mapped gets that loader SIGKILLed (CODESIGNING Invalid
-      # Page) — cp to a temp name, then mv.
-      dest = "lib/leptris/xml/#{File.basename(bundle)}"
-      cp(bundle, "#{dest}.new")
-      mv("#{dest}.new", dest)
-      sign_darwin_binaries(dest)
-      # Per-minor twin (ruby#476): the loader prefers
-      # native_<minor>.{bundle,so}; dev builds run same-minor, so
-      # the copy is byte-identical and keeps `rake compile` +
-      # `rake spec` working without a full release matrix.
-      unless Gem.win_platform?
-        minor = RUBY_VERSION[/\A\d+\.\d+/].tr('.', '_')
-        ext = RUBY_PLATFORM.include?('darwin') ? '.bundle' : '.so'
-        twin = "lib/leptris/xml/native_#{minor}#{ext}"
-        cp(dest, "#{twin}.new")
-        mv("#{twin}.new", twin)
-        sign_darwin_binaries(twin)
-      end
-      puts "Vendored native layer (#{File.basename(bundle)}) into lib/leptris/xml/"
-    end
-  end
+  # The native read layer (#185) is `rake native:ext`'s job — the SAME
+  # entry point the org release train's per-minor cells run
+  # (rakelib/native.rake). One builder, one export gate: the Windows path
+  # dlopens Init_native_<minor> and refuses a DLL importing another
+  # minor's ruby DLL, the POSIX path runs the linkage gate and resolves
+  # Init_native_<minor> by dlopen. `rake compile` therefore also covers the
+  # dev loop (compile + spec, same-minor: the per-minor bundle native_layer
+  # requires is what gets staged).
+  Rake::Task["native:ext"].invoke
 end
 
-task spec: :compile unless ENV.key?("LEPTRIS_LIB_PATH")
-
-task default: :spec
 
 # Lockstep drift detector (ADR 0001): ffi.rb mirrors the public
 # header, so attached == exported must hold on the vendored library.
@@ -602,54 +469,32 @@ require "rubygems/package_task"
 require_relative "rakelib/audit_artifacts"
 require "open3"
 
-desc "Build the pure-Ruby gem"
+desc "Build the pure-Ruby gem (the legacy driver; the org release train calls rake gem:source)"
 task "gem:native:any" do
   sh "rake platform:any gem"
 end
 
 desc "Define the gem task to build the ruby-platform gem"
 task "platform:any" do
-  spec = Gem::Specification::load("leptris.gemspec").dup
-  # Zero-setup TruffleRuby/JRuby (#160): per-OS binaries staged
-  # under lib/leptris/vendor/<platform>/ by the release assembly
-  # (or by hand: cp from each platform build). Absent on a plain
-  # checkout — the variant then carries no binaries and the
-  # system-library / LEPTRIS_LIB_PATH path applies as before.
-  spec.files += Dir.glob("lib/leptris/vendor/**/*")
-  # Source distribution: the ruby variant is the sdist — it carries
-  # the engine + utf8proc + ext sources AND compiles at install
-  # (extensions). Engines without mkmf (JRuby) install through the
-  # guarded extconf no-op and run on the vendored binaries / FFI.
-  spec.files += Dir.glob("vendor-src/**/*")
-  spec.files += %w[ext/leptris/native/extconf.rb
-                   ext/leptris/native/native.c]
-  spec.extensions = ["ext/leptris/native/extconf.rb"]
-  task = Gem::PackageTask.new(spec)
-  task.define
+  # Keeps the #160 zero-setup TruffleRuby/JRuby shape (the per-OS vendor
+  # tree staged under lib/leptris/vendor/ by the release assembly or by
+  # hand): build.yml's source-install legs prove that path end to end. The
+  # PUBLISHED sdist is `rake gem:source`, which packages the same sources
+  # with no vendored binaries (docs/adr/0006-ruby-variant-policy.md).
+  LeptrisRelease.define_package_task(
+    LeptrisRelease.source_spec(vendored_binaries: true))
 end
 
-platforms = [
-  "x64-mingw32",
-  "x64-mingw-ucrt",
-  "aarch64-mingw-ucrt",
-  # glibc Linux gems carry the explicit "-gnu" libc tag: RubyGems
-  # matches a bare "-linux" gem platform against musl runtimes too
-  # (Gem::Platform#=== wildcard), so `gem install` on Alpine could
-  # pick the glibc body over the -musl sibling.
-  "x86_64-linux-gnu",
-  "x86_64-linux-musl",
-  "aarch64-linux-gnu",
-  "aarch64-linux-musl",
-  "x86_64-darwin",
-  "arm64-darwin",
-  "arm-linux-gnu",
-  "arm-linux-musl",
-  "ppc64le-linux-gnu",
-  "s390x-linux-musl",
-]
-
-platforms.each do |platform|
-  desc "Build pre-compiled gem for the #{platform} platform"
+# The platform list is Leptris::Supported.platforms (lib/leptris/supported.rb,
+# the SSOT) — canonical RubyGems names only, so `ppc64le-linux-gnu` is
+# gone: Gem::Platform.new("ppc64le-linux-gnu") never matched a real
+# POWER8+ LE host and that host silently fell back to the source gem
+# (leptris/.github#1 misalignment 4). The glibc Linux gems keep the
+# explicit "-gnu" libc tag: RubyGems matches a bare "-linux" gem platform
+# against musl runtimes too (Gem::Platform#=== wildcard), so `gem install`
+# on Alpine could otherwise pick the glibc body over the -musl sibling.
+Leptris::Supported.platforms.each do |platform|
+  desc "Build pre-compiled gem for the #{platform} platform (compile + pack)"
   task "gem:native:#{platform}" do
     if platform.end_with?("darwin")
       # TODO.final/04: ad-hoc sign as the LAST step before the
@@ -665,31 +510,11 @@ platforms.each do |platform|
 
   desc "Define the gem task to build on the #{platform} platform (binary gem)"
   task "platform:#{platform}" do
-    spec = Gem::Specification::load("leptris.gemspec").dup
-    spec.platform = Gem::Platform.new(platform)
-    spec.files += Dir.glob("lib/libleptris.{dll,so,dylib}")
-    spec.files += Dir.glob("lib/{libutf8proc.3.dylib,libutf8proc.so.3,libutf8proc.so,utf8proc.dll}")
-    # Binary gems carry the source too (recompile rights), but no
-    # extensions — installing a platform gem never rebuilds.
-    spec.files += Dir.glob("vendor-src/**/*")
-    spec.files += %w[ext/leptris/native/extconf.rb
-                     ext/leptris/native/native.c]
-    # #207/#227 + ruby#476: per-Ruby-minor bundles on EVERY
-    # platform (the ext's compiled-in RString layout changed in
-    # 3.2 — one CI-built bundle segfaults 3.1). DOT-FREE names —
-    # MRI derives the init symbol from the basename cut at the
-    # first dot (native_3_3.so -> Init_native_3_3; the dotted form
-    # made Ruby look for "Init_native-3", which cannot exist).
-    spec.files += Dir.glob("lib/leptris/xml/native_*.so")
-    spec.files += Dir.glob("lib/leptris/xml/native_*.bundle")
-    if !platform.include?("mingw")
-      # The unversioned bundle rides for toolchains that only run
-      # rake compile's single build (native_layer prefers the
-      # per-minor variant and never loads a wrong-ABI file).
-      spec.files += Dir.glob("lib/leptris/xml/native.{bundle,so,dll}")
-    end
-    task = Gem::PackageTask.new(spec)
-    task.define
+    # One definition of a platform gem's contents, shared with
+    # `rake gem:pack:<platform>` (the org release train's assemble step,
+    # which packs from already-staged natives without compiling).
+    LeptrisRelease.define_package_task(
+      LeptrisRelease.platform_spec(platform))
   end
 end
 

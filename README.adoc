@@ -33,10 +33,21 @@ and the binding surface. **Never** publish a version whose first three
 components are not an existing engine release, never let the binding
 line run ahead of the engine line, and every engine release must get
 its binding ride (`.0`, or `.1` when the ride itself carries binding
-fixes). Releases go through the release workflow with an explicit
+fixes). Releases go through the `release` workflow with an explicit
 `next_version` — the workflow owns the bump; version numbers are
 computed from the engine tag being ridden, never from
 "previous gem + 1".
+
+The release train itself is org-owned: `.github/workflows/release.yml`
+is a thin caller of `leptris/.github`'s reusable
+`native-gem-release.yml` (contract:
+https://github.com/leptris/.github/blob/main/docs/ruby-native-release.md).
+The platform list, the per-platform Ruby-minor map and the glibc floors
+this repo ships live in ONE file — `lib/leptris/supported.rb` — which
+the workflow's `plan` job reads; no workflow, Rakefile or script inlines
+any of them. `release-dryrun.yml` rehearses the whole matrix on PRs that
+touch the release machinery, and `gem-smoke.yml` installs the published
+gem on every platform × minor after each release.
 
 == Installation
 
@@ -54,15 +65,19 @@ Then `bundle install`.
 MRI 3.1 through 4.1 — Ruby 4.1.0 GA is verified against the full suite
 (1357 examples, 0 failures, with the `native_4_1` read layer loaded) —
 plus TruffleRuby and JRuby on the FFI surface. Platform gems carry one
-native bundle per minor (`native_3_1` … `native_4_1`), listed in
-`SUPPORTED_MINORS`.
+native bundle per minor (`native_3_1` … `native_4_1`); the platform list,
+each platform's minor set and the glibc floors live in ONE file,
+`lib/leptris/supported.rb` (`SUPPORTED_MINORS` is a pinned alias of its
+default minor set).
 
 Two Ruby 4.1 install notes: on Windows a 4.1 install compiles at install
 time (RubyInstaller publishes no 4.1 build yet; the 4.1.0 official
 Windows binaries are mswin, a different ABI from the `mingw-ucrt`
-platform gems), and a 4.1 install builds the `ffi` gem from source until
-`ffi` ships 4.1 platform gems (1.17.4 caps at `< 4.1.dev`) — a C
-toolchain is needed for that one step.
+platform gems — which is also why the Windows platform gems carry no 4.1
+bundle, a decision recorded in `lib/leptris/supported.rb`), and a 4.1
+install builds the `ffi` gem from source until `ffi` ships 4.1 platform
+gems (1.17.4 caps at `< 4.1.dev`) — a C toolchain is needed for that one
+step.
 
 === Runtime requirement: libleptris
 
@@ -96,24 +111,23 @@ export LEPTRIS_LIB_PATH=/usr/local/lib/libleptris.dylib
 If Leptris can't find the library at startup, every `parse` call raises
 `LoadError`.
 
-=== Alternative engines: TruffleRuby and JRuby (#160) — zero setup
+=== Alternative engines: TruffleRuby and JRuby (#160)
 
-The `ruby`-platform variant (what TruffleRuby and JRuby resolve)
-vendors precompiled `libleptris` + `libutf8proc` binaries for the
-common engine platforms under `lib/leptris/vendor/`:
+The `ruby`-platform variant is the source distribution
+(docs/adr/0006-ruby-variant-policy.md): it carries the full engine +
+utf8proc + ext sources under `vendor-src/` and compiles them at install.
 
-- `arm64-darwin`, `x86_64-darwin`
-- `x86_64-linux-gnu`, `aarch64-linux-gnu` (glibc) and
-  `x86_64-linux-musl`, `aarch64-linux-musl` (musl — Alpine hosts)
-- `arm-linux-gnu`, `arm-linux-musl` (32-bit ARM EABI5)
-- `ppc64le-linux-gnu`, `s390x-linux`, `s390x-linux-musl` (POWER8+ LE
-  and IBM Z, qemu-built)
+* **TruffleRuby** builds MRI C extensions natively, so `gem install
+  leptris` on a machine with cmake + a C toolchain just works.
+* **JRuby** has no mkmf: the install succeeds through the extconf's
+  guarded no-op and the gem then needs the library from somewhere else —
+  set `LEPTRIS_LIB_PATH`, install `libleptris` system-wide, or point
+  Bundler at a platform gem. It fails loudly at `require` with that
+  remedy rather than deep inside a parse.
 
-`gem install leptris` just works on both engines — the FFI layer
-selects the matching vendored binary at require time (the binding
-is FFI-based; no MRI C extension anywhere). `LEPTRIS_LIB_PATH`
-still overrides, and a system library remains the fallback for
-OSes the variant does not carry.
+The prebuilt platform gems cover MRI 3.1–4.1 on the platforms
+`lib/leptris/supported.rb` names; `LEPTRIS_LIB_PATH` still overrides
+every resolution path, and a system library remains the last fallback.
 
 == Parsing
 

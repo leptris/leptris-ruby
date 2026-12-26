@@ -23,6 +23,20 @@
 require "rbconfig"
 require "fileutils"
 
+# Symbol-table fallback for the export gate (no fiddle): `nm -g` when
+# binutils is present, else the raw bytes — the init name rides an ELF/Mach-O
+# symbol table (or a PE export directory) as plain ASCII either way.
+def exports_symbol?(artifact, symbol)
+  nm = RbConfig::CONFIG["NM"].to_s
+  nm = "nm" if nm.empty?
+  out = `#{nm} -g #{artifact} 2>/dev/null`.to_s
+  return true if out.include?(symbol)
+
+  File.binread(artifact).include?(symbol)
+rescue StandardError
+  false
+end
+
 root = File.expand_path("..", __dir__)
 ext_dir = File.join(root, "ext", "leptris", "native")
 minor = RUBY_VERSION[/\A\d+\.\d+/]
@@ -65,17 +79,45 @@ Dir.chdir(ext_dir) do
   # Functional gate: dlopen the built bundle and resolve the
   # MINOR-SUFFIXED init symbol — only a real lookup proves
   # require "leptris/xml/native_<minor>" will resolve.
+  #
+  # fiddle stopped being a default gem in Ruby 4.0, and `rake native:ext`
+  # runs with default gems only on the org release train's host cells
+  # (docs/ruby-native-release.md) — so the gate falls back to reading the
+  # artifact's own symbol table instead of skipping. The release contract
+  # requires this task to verify the export; a silent skip is how a
+  # platform ships a bundle that 127s/LoadErrors at require.
+  init_symbol = "Init_native_#{minor_us}"
   begin
     require "fiddle"
-    Fiddle.dlopen(File.expand_path(built))["Init_native_#{minor_us}"]
+    Fiddle.dlopen(File.expand_path(built))[init_symbol]
   rescue LoadError => e
-    warn "fiddle unavailable under #{RUBY_VERSION} (#{e.message}) — skipping"
+    warn "fiddle unavailable under #{RUBY_VERSION} (#{e.message}) — " \
+         "checking the symbol table instead"
+    unless exports_symbol?(built, init_symbol)
+      abort "#{built} does not export #{init_symbol} — refusing to " \
+            "install a bundle that would fail at require"
+    end
+    puts "export gate: #{init_symbol} present (symbol table)"
   rescue Fiddle::DLError => e
-    abort "#{built} does not export Init_native_#{minor_us} — refusing to " \
+    abort "#{built} does not export #{init_symbol} — refusing to " \
           "install a bundle that would fail at require (#{e.message})"
   end
 
   dest = File.join(root, "lib", "leptris", "xml", "native_#{minor_us}#{ext}")
-  FileUtils.cp(built, dest)
+  # Atomic replace: overwriting a bundle another process still has mapped
+  # gets that loader SIGKILLed (leptris#1623, CODESIGNING Invalid Page) —
+  # write beside the target, then rename over it. `rake compile` stages the
+  # same path, so the dev loop (compile while a spec process is live) keeps
+  # the protection it had before this script became the one builder.
+  staging = "#{dest}.new"
+  FileUtils.cp(built, staging)
+  File.rename(staging, dest)
+  # macOS 14's dyld intermittently SIGKILLs linker-signed adhoc images at
+  # load: stamp a complete, deterministic CodeDirectory at build time
+  # (native_layer.rb re-verifies and re-signs before require as well).
+  if RUBY_PLATFORM.include?("darwin") &&
+     system("codesign", "--force", "--sign", "-", dest, out: File::NULL, err: File::NULL)
+    puts "codesigned #{File.basename(dest)}"
+  end
   puts "Installed native layer for Ruby #{minor} -> #{dest}"
 end

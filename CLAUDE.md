@@ -27,11 +27,28 @@ workflow (`next_version={C}.0`).
 bundle exec rake compile   # build libleptris (pinned tarball) into lib/
 bundle exec rspec          # full suite (uses the vendored library)
 bundle exec rspec spec/xml/xpath_spec.rb:42   # one example
-bundle exec rake gem:native:arm64-darwin      # platform gem
+bundle exec rake native:ext                # this ruby's native bundle only
+bundle exec rake gem:pack:arm64-darwin     # platform gem from the staged lib/
+bundle exec rake gem:source                # the ruby-platform sdist
+bundle exec rake gem:native:arm64-darwin   # compile + pack (legacy driver)
 ```
 
 `LEPTRIS_LIB_PATH=/path/to/libleptris.dylib bundle exec rspec` runs
 against an arbitrary build (e.g. a libleptris checkout under test).
+
+## Release train
+
+`.github/workflows/release.yml` is a thin caller of the org-owned
+`leptris/.github/.github/workflows/native-gem-release.yml` (contract:
+`docs/ruby-native-release.md` there; leptris/.github#1). The platform
+list, each platform's Ruby minors and the glibc floors live in
+`lib/leptris/supported.rb` — the ONLY home; the Rakefile, every packaging
+task and every publish gate read it. Rake surface the workflow calls:
+`compile`, `native:ext`, `gem:pack:<canonical-platform>`, `gem:source`
+(rakelib/native.rake), plus `scripts/gem_smoke.rb` / `scripts/gem_verify.rb`.
+`release-dryrun.yml` rehearses the whole matrix on PRs touching the
+release machinery; `gem-smoke.yml` smokes the published gem on
+`workflow_run: [release]`.
 
 ## Architecture
 
