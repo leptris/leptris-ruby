@@ -48,10 +48,15 @@ jobs:
             ruby-version: '3.4'
           - os: windows-latest
             ruby-version: '4.0'
-          # Ruby 4.1 (GA 2026-12-25): the platform gem's FFI ladder plus
-          # the shipped native_4_1 bundle, on the toolchain a user runs.
-          # No Windows 4.1 row — ruby/setup-ruby ships no Windows build
-          # of 4.1 yet ("Unknown version 4.1 for ruby on windows-2025").
+          # Ruby 4.1 (4.1.0 GA, leptris-ruby#762): the platform gems
+          # ship native_4_1, so the published-gem guard installs on 4.1
+          # too. The install builds ffi from source there until ffi
+          # publishes 4.1 platform gems (1.17.4 caps < 4.1.dev).
+          # No Windows 4.1 row — the Windows platform gems carry no
+          # 4.1 bundle yet (RubyInstaller has no 4.1 ucrt build; the
+          # 4.1.0 official Windows build is mswin), so a Windows 4.1
+          # install compiles from source instead of installing a
+          # prebuilt gem.
           - os: ubuntu-latest
             ruby-version: '4.1'
           - os: ubuntu-24.04-arm
@@ -62,16 +67,6 @@ jobs:
             ruby-version: '3.4'
           - os: windows-11-arm
             ruby-version: '4.0'
-          # Ruby 4.1 (4.1.0 GA, leptris-ruby#762): the platform gems
-          # ship native_4_1, so the published-gem guard installs on 4.1
-          # too. The install builds ffi from source there until ffi
-          # publishes 4.1 platform gems (1.17.4 caps < 4.1.dev).
-          - os: ubuntu-latest
-            ruby-version: '4.1'
-          - os: ubuntu-24.04-arm
-            ruby-version: '4.1'
-          - os: macos-latest
-            ruby-version: '4.1'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
