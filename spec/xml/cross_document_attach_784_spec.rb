@@ -436,6 +436,11 @@ RSpec.describe "absorb retention is bounded for copy-donors (#784)" do
   end
 
   it "the borrowed guarantee holds under allocator pressure (no release)" do
+    # The reading is nil where neither malloc_zone_statistics nor mallinfo2
+    # exists (musl: no mallinfo2) — the same guard the two release specs
+    # above carry; without it this example subtracted nil on the musl leg.
+    skip "no allocator in-use reading on #{RUBY_PLATFORM}" unless AllocatorStats.bytes_in_use
+
     doc = parse("<r/>")
     3.times { borrowed_cycle(doc) }
     2.times { GC.start }
