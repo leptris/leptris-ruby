@@ -18,7 +18,14 @@ RSpec.describe "cross-document adoption (#1528)" do
     expect(installed["attr"]).to eq("v")
     expect(installed.content).to eq("t")
     expect(doc.root.element_children.first).to equal(installed)
-    expect(foreign.document).to equal(scratch) # source untouched
+    # #784: the caller's node object IS the installed copy — the
+    # wrapper is re-homed onto the installed node in the target
+    # document (Nokogiri's moved-node contract). The pre-784 answer
+    # here pinned foreign.document == scratch — the stale source-
+    # document wrapper #784 removed.
+    expect(foreign).to equal(installed)
+    expect(foreign.document).to equal(doc)
+    expect(foreign.parent).to equal(doc.root)
   end
 
   it "the installed copy survives scratch-document free + eval" do
