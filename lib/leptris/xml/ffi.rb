@@ -629,6 +629,20 @@ attach_function :leptris_parse_string,
       # dst's free performs the real release. Chaining rejects.
       attach_function :leptris_document_absorb,
         [:leptris_document, :leptris_document], :leptris_status
+      # leptris-ruby#784 (engine, same wave): release an absorb link
+      # when NOTHING is borrowed — a source that only donated copies
+      # is detachable so its own free releases its pool. Refuses
+      # (LEPTRIS_ERROR_INVALID_ARG, state unchanged) while a moved
+      # node from the source's pool is reachable from the absorber's
+      # tree (#1548 guarantee). SOFT attach: engines before the
+      # symbol skip the bounded release (the #1548 lifetime holds);
+      # callers gate on FFI.respond_to?(:leptris_document_unabsorb).
+      begin
+        attach_function :leptris_document_unabsorb,
+          [:leptris_document], :leptris_status
+      rescue ::FFI::NotFoundError
+        nil
+      end
       # 1.9.452: ADOPT+MOVE - transfers ONE element (with its subtree)
       # from src_doc into dest_doc, reporting the installed handle via
       # moved_out (wrap THAT, not the source pointer). The move

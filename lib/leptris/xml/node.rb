@@ -265,21 +265,82 @@ class Leptris::XML::Node
   # adopted a cross-pool child BY COPY — the wrapper must follow the
   # installed node, or it addresses the foreign original, freed with
   # its source document (the Windows SEGV in fast_element_xml).
+  # leptris-ruby#784: a cross-document attach ALWAYS re-homes the
+  # caller's wrapper — onto the installed copy (copy adoption) or the
+  # moved original (an absorbed source's splice is by reference, the
+  # SAME address under a NEW document). Same-address rebases must
+  # therefore not be skipped.
   def self.rebase_installed!(node, installed_address, target_document)
-    return if installed_address.nil? || installed_address.zero? ||
-              installed_address == node.c_address
+    return if installed_address.nil? || installed_address.zero?
+    return if installed_address == node.c_address &&
+              node.document.equal?(target_document)
+
     node.rebase_to(installed_address, target_document)
   end
 
   # Point the wrapper at a different native node and forget every
   # memo derived from the old one. The owning document follows
   # +new_document+ (post-adoption, the node lives in the target).
+  # The per-document identity caches follow too: the old document
+  # forgets the wrapper (that address now names a detached source
+  # node), the new one maps the installed address to THIS wrapper so
+  # every later wrap answers the caller's object (Nokogiri's moved-
+  # node identity).
   def rebase_to(installed_address, new_document)
+    old_document = @document
+    old_address = @c_address
     @c_address = installed_address
     @c_ptr = nil
-    invalidate_structural_stamps!
+    reset_read_memos!
     @document = new_document
-    @pub_document = new_document
+    recompute_ownership_flags!
+    if old_document && !old_document.equal?(new_document)
+      cache = old_document.wrapper_cache
+      cache.delete(old_address) if cache[old_address].equal?(self)
+    end
+    new_document.wrapper_cache[installed_address] = self if new_document
+    nil
+  end
+
+  # The ownership facts are construction-time constants of the
+  # wrapper (TODO.perf/13-25) — a rebase onto a document-owned node
+  # recomputes them for the new owner (a docless #376 wrapper that
+  # adopts into a document becomes memoizable + native-fast).
+  def recompute_ownership_flags!
+    scope = @document.is_a?(Leptris::XML::IterationScope)
+    @structure_memoizable = !@document.nil? && !scope
+    @pub_document = @structure_memoizable ? @document : nil
+    @native_fast = (@structure_memoizable &&
+                    defined?(Leptris::XML::NATIVE_FAST)) ? true : false
+    @addr_reads_fast = !!defined?(Leptris::XML::NATIVE_FAST)
+    nil
+  end
+  private :recompute_ownership_flags!
+
+  # Every version-stamped read memo is keyed on the owning document's
+  # version; after a rebase the document AND the native node change,
+  # so a stamp from the old life can never be compared (two
+  # documents may carry the same version counter). Drop them all.
+  def reset_read_memos!
+    invalidate_structural_stamps!
+    @children_version = nil
+    @first_element_child_version = nil
+    @element_children_version = nil
+    @path_version = nil
+    @css_path_version = nil
+    @content_version = nil
+    @name_version = nil
+    @keys_version = nil
+    @values_version = nil
+    @attributes_version = nil
+    @attributes = nil
+    @attr_values = nil
+    @attribute_pairs_version = nil
+    @attribute_nodes_version = nil
+    @attribute_nodes = nil
+    @namespace_version = nil
+    @namespace_definitions_version = nil
+    @namespaces_version = nil
     nil
   end
 
