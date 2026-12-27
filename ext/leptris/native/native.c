@@ -62,6 +62,7 @@ typedef int (*append_child_installed_fn)(void *, void *, void **);
 typedef int (*set_attr_fn)(void *, const char *, const char *);
 typedef int (*set_root_fn)(void *, void *);
 typedef void (*doc_free_fn)(void *);
+typedef int (*doc_unabsorb_fn)(void *);
 
 static elem_name_fn f_elem_name;
 static text_content_fn f_text_content;
@@ -182,6 +183,9 @@ static last_err_fn f_last_err;
 static status_str_fn f_status_str;
 static set_root_fn f_set_root;
 static doc_free_fn f_doc_free;
+/* leptris-ruby#784: optional engine face (NULL on engines before the
+ * symbol) — releases an absorb link that borrowed nothing. */
+static doc_unabsorb_fn f_doc_unabsorb;
 
 static VALUE c_native_node;
 static VALUE c_sax_parser;
@@ -385,6 +389,8 @@ static void resolve_symbols(const char *lib_path)
     f_status_str = (status_str_fn)lib_sym(h, "leptris_status_string");
     f_set_root = (set_root_fn)lib_sym(h, "leptris_document_set_root");
     f_doc_free = (doc_free_fn)lib_sym(h, "leptris_document_free");
+    f_doc_unabsorb =
+        (doc_unabsorb_fn)lib_sym(h, "leptris_document_unabsorb");
     f_sax_parse = (sax_parse_fn)lib_sym(h, "leptris_sax_parse");
     f_sax_create = (sax_create_fn)lib_sym(h, "leptris_sax_parser_create");
     f_sax_feed = (sax_feed_fn)lib_sym(h, "leptris_sax_parser_feed");
@@ -3806,11 +3812,16 @@ struct doc_handle {
  * while its absorber lives the call only drops the handle, and once the
  * absorber died first the engine deferred the real release to this
  * call. Skipping it left the handle count at one, so the absorber always
- * deferred and the source was never released. */
+ * deferred and the source was never released.
+ * leptris-ruby#784: an absorbed source that borrowed nothing (no pool
+ * node reachable from the absorber's tree) has its absorb link
+ * released first, so this free is the REAL release — bounded retention.
+ * The engine refuses (state unchanged) while a borrowed node remains. */
 static void dh_free(void *p)
 {
     struct doc_handle *h = p;
     if (h->doc) {
+        if (f_doc_unabsorb) f_doc_unabsorb(h->doc);
         f_doc_free(h->doc);
     }
     h->doc = NULL;
