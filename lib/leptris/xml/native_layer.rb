@@ -23,33 +23,44 @@ begin
   # artifact per Ruby minor, DOT-FREE (#207/#227): a PE DLL must
   # bind its build Ruby's runtime (one DLL per minor), and MRI
   # derives the init symbol from the basename cut at the first
-  # dot — native_3_3.so resolves Init_native_3_3.
+  # dot — leptris_native_3_3.so resolves Init_leptris_native_3_3.
+  #
+  # The GEM-NAME prefix is load-bearing (#793): the bundle used to
+  # be native_<minor>.<dlext> -> Init_native_<minor>, the SAME
+  # symbol yeptris's (lib/yeptris/native_<minor>.so) and
+  # teptris's (lib/teptris/native_<minor>.so) bundles export, and
+  # MRI dlopens every extension RTLD_LAZY|RTLD_GLOBAL (ruby 3.4
+  # dln.c:388). On glibc the FIRST-loaded gem's global symbol
+  # answered dlsym for every later gem, so `require "yeptris"`
+  # before `require "leptris"` made this require return true while
+  # running yeptris's init again — Leptris's native layer never
+  # loaded, silently. Init_leptris_native_<minor> is ours alone.
   if Gem.win_platform?
-    require "leptris/xml/native_#{RUBY_VERSION[/\A\d+\.\d+/].tr('.', '_')}"
+    require "leptris/xml/leptris_native_#{RUBY_VERSION[/\A\d+\.\d+/].tr('.', '_')}"
   else
     # Per-minor bundle FIRST (ruby#476): the ext's compiled-in
     # RString layout changed in 3.2 — a bundle built by a newer
     # minor reads garbage pointers/lengths under 3.1 (the parse
     # segfaulted inside the engine's (correctly bounded) text
     # counter). Platform gems ship one bundle per minor, MRI
-    # derives Init_native_<minor> from the basename cut at the
-    # first dot, and a missing variant falls through to FFI below
-    # — a WRONG-ABI load must never be attempted.
+    # derives Init_leptris_native_<minor> from the basename cut at
+    # the first dot, and a missing variant falls through to FFI
+    # below — a WRONG-ABI load must never be attempted.
     minor = RUBY_VERSION[/\A\d+\.\d+/].tr('.', '_')
     ext = RUBY_PLATFORM.include?('darwin') ? '.bundle' : '.so'
-    per_minor = File.expand_path("native_#{minor}#{ext}", __dir__)
+    per_minor = File.expand_path("leptris_native_#{minor}#{ext}", __dir__)
     # No unversioned fallback on purpose: a bundle built by any
     # other minor is a wrong-ABI load (the 3.1 segfault class).
     # Absent variant -> LoadError -> leptris.rb falls back to the
     # FFI surface with a warning.
     raise LoadError,
-          "leptris: no native_#{minor} bundle in this install " \
+          "leptris: no leptris_native_#{minor} bundle in this install " \
           "(per-minor native layer; ruby-platform gems compile " \
           "at install)" unless File.exist?(per_minor)
     # #1623: the bundle beside this file must carry a valid
     # signature before dyld maps it — pre-verify and re-stamp.
     Leptris.resign_bundle_if_needed(per_minor)
-    require "leptris/xml/native_#{minor}"
+    require "leptris/xml/leptris_native_#{minor}"
   end
 rescue LoadError => e
   raise LoadError, <<~MSG

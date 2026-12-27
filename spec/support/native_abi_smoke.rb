@@ -18,9 +18,9 @@ require "leptris"
 require "leptris/xml/native_layer"
 
 abort "native layer unavailable" unless defined?(Leptris::XML::NATIVE_FAST)
-expected = File.join(root, "lib", "leptris", "xml", "native_#{minor}.so")
+expected = File.join(root, "lib", "leptris", "xml", "leptris_native_#{minor}.so")
 loaded = $LOADED_FEATURES.find { |path| File.expand_path(path) == expected }
-abort "packaged native_#{minor}.so was not loaded" unless loaded
+abort "packaged leptris_native_#{minor}.so was not loaded" unless loaded
 
 def check_document(index)
   document = Leptris::XML::Document.parse("<root><value>#{index}</value></root>")
@@ -42,7 +42,7 @@ puts JSON.pretty_generate(
   gem_version: Leptris::VERSION,
   native_bundle: loaded,
   native_sha256: Digest::SHA256.file(loaded).hexdigest,
-  packaged_variants: Dir.glob(File.join(root, "lib", "leptris", "xml", "native_*.so")).to_h do |path|
+  packaged_variants: Dir.glob(File.join(root, "lib", "leptris", "xml", "leptris_native_*.so")).to_h do |path|
     [File.basename(path), Digest::SHA256.file(path).hexdigest]
   end,
   parse_free_gc_iterations: 80

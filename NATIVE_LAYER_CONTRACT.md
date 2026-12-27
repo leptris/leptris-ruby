@@ -31,11 +31,24 @@ LoadError.
 
 ## 2. The per-minor native read layer (accelerated face)
 
-- One compiled bundle per Ruby minor, DOT-FREE:
-  `native_<major>_<minor>.so` (`.bundle` on darwin, one DLL per
-  minor on Windows — a PE DLL must bind its build Ruby's runtime).
+- One compiled bundle per Ruby minor, DOT-FREE and GEM-NAMESPACED:
+  `leptris_native_<major>_<minor>.so` (`.bundle` on darwin, one DLL
+  per minor on Windows — a PE DLL must bind its build Ruby's runtime).
 - MRI derives the init symbol from the basename cut at the first
-  dot: `native_3_4.so` resolves `Init_native_3_4`.
+  dot: `leptris_native_3_4.so` resolves `Init_leptris_native_3_4`.
+- **The gem-name prefix is load-bearing (#793).** The old
+  `native_<major>_<minor>` name resolved `Init_native_<minor>` — the
+  SAME symbol yeptris's and teptris's bundles export — and Ruby
+  dlopens extensions `RTLD_LAZY|RTLD_GLOBAL` (ruby 3.4 dln.c:388), so
+  on glibc the first-loaded gem's symbol answered every later gem's
+  `dlsym`: the require returned true, the other gem's init ran again,
+  and this gem's native layer never loaded (silently). Every tris gem
+  names its own entries; no shared `Init_` name may ship.
+- **A shipped bundle must ACTIVATE.** Presence proves nothing — the
+  collision above shipped bundles that required cleanly and did
+  nothing. The gem smoke asserts the packaged per-minor bundle is the
+  LOADED copy on every platform-gem lane, plus the sibling-first
+  co-load order in a fresh process.
 - **No unversioned fallback, ever.** A bundle built by any other
   minor is a wrong-ABI load (the compiled-in RString layout changed
   in 3.2 — the 3.1 segfault class). An absent variant raises, and
@@ -80,9 +93,11 @@ LoadError.
 
 yeptris-ruby and teptris-ruby converge onto this contract:
 the vendor-tree layout, the candidate order, the per-minor
-DOT-FREE bundle naming with no unversioned fallback, the flat-lib
-linux utf8proc spellings, the named-remedy error, the gates above.
-Their divergences (flat `native_<minor>.so` at lib/ root,
-`<minor>/native.so` subdirs, ext-only layouts) migrate to the
-canonical shapes; the migration is mechanical and each suite's CI
-gates prove it.
+DOT-FREE gem-namespaced bundle naming with no unversioned
+fallback, the flat-lib linux utf8proc spellings, the named-remedy
+error, the gates above.
+Their divergences (flat `yeptris_native_<minor>.so` /
+`teptris_native_<minor>.so` at lib/ root — each gem names its own
+entries, #793 — `<minor>/native.so` subdirs, ext-only layouts)
+migrate to the canonical shapes; the migration is mechanical and
+each suite's CI gates prove it.

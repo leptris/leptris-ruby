@@ -354,24 +354,25 @@ jobs:
         if: contains(matrix.platform, 'mingw')
         shell: bash
         run: |
-          count=$(ls lib/leptris/xml/native_*.so 2>/dev/null | wc -l)
+          count=$(ls lib/leptris/xml/leptris_native_*.so 2>/dev/null | wc -l)
           if [ "$count" -lt 1 ]; then
-            echo "ERROR: no native_<minor>.so built for ${{ matrix.platform }}"
+            echo "ERROR: no leptris_native_<minor>.so built for ${{ matrix.platform }}"
             exit 1
           fi
           echo "Windows native DLLs: $count"
           # native_layer requires the MINOR-SUFFIXED init symbol
-          # (native_3_4.so -> Init_native_3_4). A DLL exporting only
-          # Init_native silently 127s at require time and degrades the
+          # (leptris_native_3_4.so -> Init_leptris_native_3_4). A DLL
+          # exporting only Init_native silently 127s at require time
+          # and degrades the
           # platform to the FFI surface — aarch64-mingw-ucrt 1.9.220
           # shipped exactly that (mkmf's own .def wins on the arm
           # toolchain; x64 gcc auto-exports masked it). Fail the build
           # instead of shipping the degradation. The symbol set is
           # SUPPORTED_MINORS (the SSOT; ruby#645).
-          for dll in lib/leptris/xml/native_*.so; do
+          for dll in lib/leptris/xml/leptris_native_*.so; do
             for m in $(cat SUPPORTED_MINORS | tr "." "_"); do
-              if ! strings "$dll" 2>/dev/null | grep -q "Init_native_${m}"; then
-                echo "ERROR: $dll does not export Init_native_${m}"
+              if ! strings "$dll" 2>/dev/null | grep -q "Init_leptris_native_${m}"; then
+                echo "ERROR: $dll does not export Init_leptris_native_${m}"
                 exit 1
               fi
             done
@@ -470,7 +471,7 @@ jobs:
           ext=darwin && case "${{ runner.os }}" in macOS) ext=bundle;; Linux) ext=so;; *) ext=so;; esac
           # ruby#645: the minor list is SUPPORTED_MINORS (the SSOT).
           for m in $(cat SUPPORTED_MINORS | tr "." "_"); do
-            f="lib/leptris/xml/native_${m}.${ext}"
+            f="lib/leptris/xml/leptris_native_${m}.${ext}"
             [ -f "$f" ] || { echo "ERROR: missing $f"; exit 1; }
           done
           echo "All $(cat SUPPORTED_MINORS | wc -w | tr -d ' ') per-minor native bundles present"
@@ -528,7 +529,8 @@ jobs:
       # runs via `docker run` with the workspace mounted.
       #
       # ruby#645: the per-minor native contract applies to EVERY
-      # platform — a single-ruby container ships native_<its-minor>.so
+      # platform — a single-ruby container ships
+      # leptris_native_<its-minor>.so
       # only, and Ruby 4.0 on that platform silently degrades to FFI.
       # The per-minor bundles compile in one image per minor (the
       # builder needs only stdlib + a C toolchain, no bundle), then
@@ -572,7 +574,7 @@ jobs:
               # packaging — a missing minor is a silent FFI
               # degradation on that Ruby, never a ship.
               for m in $(cat SUPPORTED_MINORS | tr "." "_"); do
-                f="lib/leptris/xml/native_${m}.so"
+                f="lib/leptris/xml/leptris_native_${m}.so"
                 [ -f "$f" ] || { echo "ERROR: missing $f (ruby#645 gate)"; exit 1; }
               done
               bundle install --jobs 4 --retry 3
@@ -788,7 +790,7 @@ jobs:
           # SUPPORTED_MINORS must have its bundle present before
           # packaging.
           for m in $(cat SUPPORTED_MINORS | tr "." "_"); do
-            f="lib/leptris/xml/native_${m}.so"
+            f="lib/leptris/xml/leptris_native_${m}.so"
             [ -f "$f" ] || { echo "ERROR: missing $f (ruby#645 gate)"; exit 1; }
           done
           bundle install --jobs 4 --retry 3
@@ -972,7 +974,7 @@ jobs:
       # ships the full per-minor native set from SUPPORTED_MINORS (the
       # repo SSOT) — a missing minor is a silent FFI degradation on
       # that Ruby (1.9.426.0 left aarch64-linux/musl/arm with
-      # native_3_3 only, locking every Ruby 4.0 Linux host out of the
+      # 3.3 bundle only, locking every Ruby 4.0 Linux host out of the
       # native surface). mingw variants carry their own export-symbol
       # gate in the build job; the ruby-platform gem compiles at
       # install.
@@ -992,7 +994,7 @@ jobs:
             tar xzf /tmp/pm/data.tar.gz -C /tmp/pm
             missing=""
             for m in $(cat SUPPORTED_MINORS | tr "." "_"); do
-              [ -f "/tmp/pm/lib/leptris/xml/native_${m}.${ext}" ] || missing="$missing native_${m}.${ext}"
+              [ -f "/tmp/pm/lib/leptris/xml/leptris_native_${m}.${ext}" ] || missing="$missing leptris_native_${m}.${ext}"
             done
             if [ -n "$missing" ]; then
               echo "::error::$name missing per-minor bundles:$missing (ruby#645)"
