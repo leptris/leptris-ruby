@@ -27,8 +27,15 @@ module Leptris::XML::Searchable
   def self.compiled_expression(expr)
     cache = cache_store(:compiled_expressions)
     if (hit = cache[expr])
-      cache.delete(expr)
-      cache[expr] = hit # LRU refresh
+      # The LRU refresh only matters once the bound can evict: below it
+      # no entry is ever dropped, and the delete+insert pair cost a
+      # measured ~170 ns on EVERY hit — on a small document that pair is
+      # a visible slice of the per-query fixed cost (leptris/leptris#2497).
+      # At the bound the refresh still keeps eviction recency-accurate.
+      if cache.size >= COMPILED_CACHE_LIMIT
+        cache.delete(expr)
+        cache[expr] = hit # LRU refresh
+      end
       return hit
     end
     compiled = Leptris::XML::XPath.compile(expr)
@@ -259,7 +266,21 @@ module Leptris::XML::Searchable
   # one, Ruby converts the trailing namespace hash into keywords
   # (unknown keyword: "p") — so both channels stay positional and
   # dispatch on key/value here.
+  # The answer for the common call shape — one String, no namespace
+  # hash, no version selector, no handler. Shared and frozen: callers
+  # only destructure it (the general path below answers a fresh triple
+  # because `ns` there may be mutated).
+  PLAIN_SEARCH_ARGS = [nil, nil, nil].freeze
+
   def parse_search_args(args)
+    # Fast path for doc.xpath("//a/b"): the general path below mints four
+    # objects (the trailing-hash scan Array, its #reverse twin, the
+    # answer triple and the handler-subtraction Array) to reach
+    # (nil, nil, nil) — a measured ~380 ns per call, which on a small
+    # document is most of the per-query wrapper cost
+    # (leptris/leptris#2497).
+    return PLAIN_SEARCH_ARGS if args.size == 1 && args[0].is_a?(String)
+
     handler = args.find { |a| !a.is_a?(String) && !a.is_a?(Hash) && !a.is_a?(Symbol) }
     args = args - [handler] if handler
     hashes = []

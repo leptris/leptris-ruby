@@ -8,6 +8,13 @@ class Leptris::XML::NodeSet
 
   attr_reader :document
 
+  # One shared releaser for every lazy NodeSet: AutoPointer only needs a
+  # callable, and minting the Method per result cost a measured ~120 ns
+  # plus one object on every xpath call (leptris/leptris#2497). A
+  # constant (not a class ivar) keeps the Ractor contract — child
+  # ractors cannot read class ivars (see Searchable.cache_store).
+  RESULT_RELEASER = Leptris::XML::FFI.method(:leptris_xpath_result_free)
+
   # Two construction modes:
   # - eager: pass an Array of Nodes (e.g. Element#children builds one)
   # - lazy:  pass an FFI::Pointer to a LeptrisXPathResult that this NodeSet
@@ -20,11 +27,21 @@ class Leptris::XML::NodeSet
       if source.null?
         @result_ptr = nil
         @array = []
+      elsif defined?(Leptris::XML::NATIVE_FAST)
+        # Native ownership (leptris/leptris#2497): one TypedData handle
+        # owns the result and frees it in C's dfree. The raw pointer
+        # stays @result_ptr for the FFI reads. Replaces the AutoPointer,
+        # whose per-result mint (pointer + Releaser + finalizer
+        # bookkeeping, 5 objects, ~690 ns) was the largest single share
+        # of the small-document per-query fixed cost.
+        @result_handle = Leptris::XML::Native.result_handle_wrap(source.address)
+        @result_ptr = source
+        @array = nil
       else
         # Wrap in AutoPointer for automatic GC-time cleanup. NodeSet has no
         # explicit #free method (Nokogiri doesn't either), so the AutoPointer
         # double-free risk that Document#free hit doesn't apply here.
-        @result_ptr = ::FFI::AutoPointer.new(source, Leptris::XML::FFI.method(:leptris_xpath_result_free))
+        @result_ptr = ::FFI::AutoPointer.new(source, RESULT_RELEASER)
         @array = nil
       end
     when nil
