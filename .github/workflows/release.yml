@@ -640,7 +640,14 @@ jobs:
             qplatform: linux/arm/v7
             experimental: false
           # POWER8+ LE and IBM Z: qemu-built platform gems.
-          - platform: ppc64le-linux-gnu
+          # The gem platform is the RUBY_PLATFORM a ppc64le Linux Ruby
+          # reports ("powerpc64le-linux-gnu"), never the docker/qemu
+          # arch spelling: Gem::Platform#=== compares the cpu
+          # literally, so a gem published as "ppc64le-linux-gnu" is
+          # never selected by a real powerpc64le host (leptris-ruby#788;
+          # every release that carried the tier, 1.10.11.0 through
+          # 1.10.18.0, published that name).
+          - platform: powerpc64le-linux-gnu
             # bullseye's docker-library manifest lacks ppc64le (the
             # 1.9.432 publish died on "no matching manifest") - this
             # leg stays on bookworm (2.36), ungated: the x86_64-linux-gnu
