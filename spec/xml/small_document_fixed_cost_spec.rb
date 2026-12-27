@@ -86,16 +86,23 @@ RSpec.describe "small-document binding fixed cost" do
     it "answers from the per-class memo instead of eleven Method objects per parser" do
       # The first parser of the class computes and caches the map.
       Leptris::XML::SAX::Parser.new(handler_class.new).dispatched_kinds
+      # GC off across BOTH counts: a lazy sweep between them collects
+      # old, unreachable Method objects and the delta goes negative
+      # (the windows-11-arm leg read -178) — with GC disabled the
+      # live set is stable and the count is deterministic.
       GC.start
+      GC.disable
       methods_before = count_of(Method)
-      allocated = allocated_by do
-        @kinds = Leptris::XML::SAX::Parser.new(handler_class.new).dispatched_kinds
-      end
+      objects_before = GC.stat(:total_allocated_objects)
+      @kinds = Leptris::XML::SAX::Parser.new(handler_class.new).dispatched_kinds
+      methods_delta = count_of(Method) - methods_before
+      allocated = GC.stat(:total_allocated_objects) - objects_before
+      GC.enable
       expect(@kinds.keys).to contain_exactly(:start_element, :end_element, :characters)
       # The uncached walk minted twelve Method objects (eleven probes
       # plus the start_element arity read); the memoized answer mints
       # none.
-      expect(count_of(Method) - methods_before).to eq(0)
+      expect(methods_delta).to eq(0)
       # ...and allocates only the parser, its ParseOptions flags
       # lookup and the singleton_methods probe (the walk allocated 19+).
       expect(allocated).to be < 16
