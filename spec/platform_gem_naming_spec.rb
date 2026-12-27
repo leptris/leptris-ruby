@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "yaml"
 
 # The platform list has ONE home: Leptris::Supported.platforms
 # (lib/leptris/supported.rb) — the SSOT the org release train's plan job
@@ -101,5 +102,53 @@ RSpec.describe "platform gem naming" do
     # a platform name may be QUOTED in prose (the rename is documented
     # there), but never as an array element of a hand-written list
     expect(rakefile).not_to match(/^\s+"[a-z0-9_]+-(?:linux|darwin|mingw)[a-z0-9-]*",\s*$/)
+  end
+
+  # leptris-ruby#788: a platform gem is chosen by Gem::Platform#===
+  # against the host's RUBY_PLATFORM, and that comparison is literal on
+  # the cpu. "ppc64le-linux-gnu" — the docker/qemu arch spelling, which
+  # 1.10.11.0 through 1.10.18.0 published — never matches the
+  # "powerpc64le-linux-gnu" a ppc64le Linux Ruby reports, so those hosts
+  # silently installed the source gem instead.
+  it "names the POWER8+ LE gem after the host Ruby's platform (leptris-ruby#788)" do
+    host = Gem::Platform.new("powerpc64le-linux-gnu")
+    powerpc = platforms.grep(/pc64le/)
+
+    expect(powerpc).to eq(["powerpc64le-linux-gnu"])
+    expect(Gem::Platform.new(powerpc.first) === host).to be(true)
+    expect(Gem::Platform.new("ppc64le-linux-gnu") === host).to be(false)
+  end
+
+  # The release matrix and the rake packaging tasks must agree on the
+  # spelling AND the set: `rake gem:native:<platform>` and
+  # `rake platform:<platform>` exist only for the SSOT's names. The thin
+  # caller carries no matrix of its own — the shared workflow's plan job
+  # derives every cell from Leptris::Supported — so the invariant is that
+  # the caller hands over the SSOT and inlines nothing it could drift on:
+  # no platform list, no per-minor map, and an engine pin that equals the
+  # Rakefile's (the lockstep ride bumps both in one commit, docs/adr/0001).
+  it "releases exactly the platforms the rake tasks define" do
+    caller = YAML.load_file(
+      File.expand_path("../.github/workflows/release.yml", __dir__)
+    )
+    job = caller.dig("jobs", "release")
+
+    expect(job["uses"]).to eq(
+      "leptris/.github/.github/workflows/native-gem-release.yml@main"
+    )
+    with = job.fetch("with")
+    expect(with.keys).to eq(
+      %w[gem engine_repo engine_version next_version ref publish]
+    )
+    expect(with["gem"]).to eq("leptris")
+    expect(with["engine_repo"]).to eq("leptris/leptris")
+
+    # no platform data rides the caller: the plan job reads supported.rb,
+    # so the released set cannot drift from the packaging tasks' set
+    expect(caller.to_s).not_to match(/linux-gnu|linux-musl|mingw|-darwin/)
+
+    rakefile = File.read(File.expand_path("../Rakefile", __dir__))
+    pin = rakefile[/LIBLEPTRIS_VERSION\s*=\s*"([^"]+)"/, 1]
+    expect(with["engine_version"]).to eq(pin)
   end
 end

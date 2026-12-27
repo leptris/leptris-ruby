@@ -80,6 +80,66 @@
 
 ### Fixed
 
+- **Cross-document attach re-homes the caller's node and stops pinning
+  the source document (leptris-ruby#784).** Three defects in one
+  contract: (1) `add_next_sibling` / `add_previous_sibling` called
+  `retain_source_document!` for EVERY foreign node, pinning each
+  source `Document` (and its engine document) for the target's whole
+  life — but the engine ADOPTS BY COPY at a cross-document splice
+  (#1528), so nothing in the target tree borrows the source pool (the
+  reporter's shape: 5 001 live documents after 5 000 inserts).
+  Retention is now owed only by a BORROW — an absorbed (#1548)
+  source whose splice moved nodes by reference. (2) The caller's
+  wrapper kept answering the SOURCE: `Node#document` returned the
+  source document and its address named the detached source original,
+  because the installed copy was a different C node the wrapper was
+  never re-pointed at. Every cross-document attach (`add_child`,
+  `prepend_child`, `add_next_sibling`, `add_previous_sibling`,
+  `append_children`, `Document#root=`) now re-homes the caller's
+  object onto the INSTALLED node: `node.document ==
+  parent.document`, `node.parent == parent`, the address is the
+  installed node (the copy, or the moved original for an absorbed
+  source), every version-stamped memo is dropped, and the target's
+  identity cache answers the caller's object. Consequence of the same
+  bug: absorbed-source splices through the sibling/prepend faces
+  REMOVED the just-installed node (the post-splice removal read the
+  target parent) — those paths now skip the source-side removal for
+  moves. (3) Absorb retention is bounded: an absorbed source that only
+  ever donated copies is released when its `Document` is dropped
+  instead of staying anchored for the absorber's life. The release
+  rides the engine's new `leptris_document_unabsorb` (leptris/leptris,
+  same wave — refused while any moved node is still reachable from
+  the absorber's tree, so the #1548/#1557 move guarantee is
+  unchanged); it is soft-attached at `Document#free`, the native
+  handle's dfree and the no-native finalizer, and engines without the
+  symbol keep the absorb lifetime exactly as before. Specs:
+  `spec/xml/cross_document_attach_784_spec.rb` (14 ungated + 2 gated
+  on the engine face); the #1528 assertion that pinned the stale
+  `foreign.document == scratch` answer now pins the moved-node
+  contract.
+
+- **The POWER8+ LE platform gem is published under a name a real host
+  can select (leptris-ruby#788).** The release matrix named it
+  `ppc64le-linux-gnu` — the docker/qemu arch spelling — but a ppc64le
+  Linux Ruby reports `RUBY_PLATFORM = "powerpc64le-linux-gnu"`, and
+  `Gem::Platform#===` compares the cpu literally
+  (`Gem::Platform.new("ppc64le-linux-gnu") ===
+  Gem::Platform.new("powerpc64le-linux-gnu")` is `false` on RubyGems
+  4.0.20), so every release that carried the tier (1.10.11.0 through
+  1.10.18.0 — all seven) shipped a gem no powerpc64le host ever
+  installed: those hosts silently fell back to the source gem and
+  compiled the engine. The gem is now published as
+  `powerpc64le-linux-gnu`, the canonical spelling yeptris and teptris
+  already use; the docker/qemu arch stays `linux/ppc64le`. No
+  transition duplicate of the old name — nothing could be selecting
+  it. The ruby variant's vendor tier is renamed with it (the release
+  assembly names `lib/leptris/vendor/<platform>/` after the matrix row),
+  the FFI loader resolves both host spellings to that tier, and its
+  JVM branch no longer rewrites RbConfig's `powerpc64le` to the arch
+  spelling. Guarded in `spec/platform_gem_naming_spec.rb`: the platform
+  must match the host's platform object, and the release matrix must
+  release exactly the platforms the rake packaging tasks define.
+  Alignment: leptris/.github#1 (misalignment 4).
 - **Dropped documents release their pages at GC — the release path was
   never the defect (leptris-ruby#778; fixed in the engine, rides the
   next engine pin).** `Document.parse`'s NATIVE_FAST lane attaches the

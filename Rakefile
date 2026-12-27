@@ -26,7 +26,7 @@ end
 # Pin for `rake compile` and the platform-gem builds. Keep in lockstep
 # with .github/workflows/build.yml (which calls `rake compile`) and the
 # CHANGELOG when libleptris releases.
-LIBLEPTRIS_VERSION = "1.10.16"
+LIBLEPTRIS_VERSION = "1.10.19"
 
 # THE SINGLE SOURCE OF TRUTH for the per-minor native bundle list AND the
 # platform set is lib/leptris/supported.rb (leptris/.github#1): the
@@ -489,7 +489,9 @@ end
 # the SSOT) — canonical RubyGems names only, so `ppc64le-linux-gnu` is
 # gone: Gem::Platform.new("ppc64le-linux-gnu") never matched a real
 # POWER8+ LE host and that host silently fell back to the source gem
-# (leptris/.github#1 misalignment 4). The glibc Linux gems keep the
+# (leptris-ruby#788 / leptris/.github#1 misalignment 4). The docker/qemu
+# arch keeps its own spelling (linux/ppc64le); only the gem platform
+# carries the canonical name. The glibc Linux gems keep the
 # explicit "-gnu" libc tag: RubyGems matches a bare "-linux" gem platform
 # against musl runtimes too (Gem::Platform#=== wildcard), so `gem install`
 # on Alpine could otherwise pick the glibc body over the -musl sibling.

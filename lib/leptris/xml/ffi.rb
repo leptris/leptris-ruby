@@ -57,9 +57,6 @@ module Leptris
           end
           cpu = RbConfig::CONFIG["host_cpu"].to_s
           cpu = "aarch64" if cpu.empty?
-          # RbConfig says "powerpc64le"; the gem/vendor tier is
-          # "ppc64le-linux-gnu" (the gem platform spelling).
-          cpu = "ppc64le" if cpu == "powerpc64le"
           os = host_os =~ /darwin/ ? "darwin" : "linux"
           ruby_platform = "#{cpu}-#{os}"
         end
@@ -72,8 +69,13 @@ module Leptris
         # "armeb-linux", ...). Never matches aarch64 ("aarch" has
         # no "arm" substring).
         when /arm.*linux/ then %w[arm-linux-gnu arm-linux-musl]
-        # POWER8+ little-endian and IBM Z (qemu-built platform gems)
-        when /ppc64le.*linux/ then %w[ppc64le-linux-gnu]
+        # POWER8+ little-endian and IBM Z (qemu-built platform gems).
+        # The vendor dir carries the release matrix's gem-platform
+        # name — "powerpc64le-linux-gnu", the RUBY_PLATFORM a ppc64le
+        # Linux Ruby reports (leptris-ruby#788). The bare "ppc64le"
+        # spelling is accepted from the host string only; both map to
+        # the canonical dir.
+        when /powerpc64le.*linux|ppc64le.*linux/ then %w[powerpc64le-linux-gnu]
         when /s390x.*linux/ then %w[s390x-linux s390x-linux-musl]
         else []
         end
@@ -629,6 +631,20 @@ attach_function :leptris_parse_string,
       # dst's free performs the real release. Chaining rejects.
       attach_function :leptris_document_absorb,
         [:leptris_document, :leptris_document], :leptris_status
+      # leptris-ruby#784 (engine, same wave): release an absorb link
+      # when NOTHING is borrowed — a source that only donated copies
+      # is detachable so its own free releases its pool. Refuses
+      # (LEPTRIS_ERROR_INVALID_ARG, state unchanged) while a moved
+      # node from the source's pool is reachable from the absorber's
+      # tree (#1548 guarantee). SOFT attach: engines before the
+      # symbol skip the bounded release (the #1548 lifetime holds);
+      # callers gate on FFI.respond_to?(:leptris_document_unabsorb).
+      begin
+        attach_function :leptris_document_unabsorb,
+          [:leptris_document], :leptris_status
+      rescue ::FFI::NotFoundError
+        nil
+      end
       # 1.9.452: ADOPT+MOVE - transfers ONE element (with its subtree)
       # from src_doc into dest_doc, reporting the installed handle via
       # moved_out (wrap THAT, not the source pointer). The move

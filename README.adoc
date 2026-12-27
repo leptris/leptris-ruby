@@ -126,8 +126,22 @@ utf8proc + ext sources under `vendor-src/` and compiles them at install.
   remedy rather than deep inside a parse.
 
 The prebuilt platform gems cover MRI 3.1–4.1 on the platforms
-`lib/leptris/supported.rb` names; `LEPTRIS_LIB_PATH` still overrides
-every resolution path, and a system library remains the last fallback.
+`lib/leptris/supported.rb` names — that file is the list's only home, so
+what follows reads it rather than copying it:
+
+- `arm64-darwin`, `x86_64-darwin`
+- `x86_64-linux-gnu`, `aarch64-linux-gnu` (glibc) and
+  `x86_64-linux-musl`, `aarch64-linux-musl` (musl — Alpine hosts)
+- `arm-linux-gnu`, `arm-linux-musl` (32-bit ARM EABI5)
+- `powerpc64le-linux-gnu`, `s390x-linux-gnu`, `s390x-linux-musl`
+  (POWER8+ LE and IBM Z, qemu-built; the gem platform carries the
+  spelling a ppc64le Linux Ruby reports — `powerpc64le-linux-gnu`, never
+  the docker/qemu arch `ppc64le`, which matched no real host)
+- `x64-mingw32`, `x64-mingw-ucrt`, `aarch64-mingw-ucrt` (Windows; no 4.1
+  bundle — the decision is recorded in `lib/leptris/supported.rb`)
+
+`LEPTRIS_LIB_PATH` still overrides every resolution path, and a system
+library remains the last fallback.
 
 == Parsing
 

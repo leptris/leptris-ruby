@@ -230,21 +230,25 @@ RSpec.describe "Leptris::XML::FFI.vendor_platforms_for (ruby-variant vendor tree
     expect(Leptris::XML::FFI.vendor_platforms_for("x86_64-linux"))
       .to eq(%w[x86_64-linux-gnu x86_64-linux-musl])
     expect(Leptris::XML::FFI.vendor_platforms_for("x64-mingw-ucrt")).to eq([])
+    # POWER8+ LE (leptris-ruby#788): the vendor dir carries the gem
+    # platform spelling a ppc64le Linux Ruby reports
+    # ("powerpc64le-linux-gnu"); the docker/qemu arch spelling of the
+    # same host resolves to that tier too.
+    expect(Leptris::XML::FFI.vendor_platforms_for("powerpc64le-linux-gnu"))
+      .to eq(%w[powerpc64le-linux-gnu])
+    expect(Leptris::XML::FFI.vendor_platforms_for("ppc64le-linux-gnu"))
+      .to eq(%w[powerpc64le-linux-gnu])
     # JVM engines ("x86_64-java" or bare "java") resolve to the
     # HOST cpu-os via RbConfig — the vendored native binaries load
     # there (#160 zero-setup extended to JVM engines). Whatever
     # tier this host maps to, the JVM platform maps to the same
-    # one (the common four on CI; ppc64le where the tier exists).
+    # one (the common four on CI; the POWER tier where it exists).
     resolved = Leptris::XML::FFI.vendor_platforms_for("java")
     if Gem.win_platform?
       expect(resolved).to eq([])
     else
       host_os = RbConfig::CONFIG["host_os"].to_s
       cpu = RbConfig::CONFIG["host_cpu"].to_s
-      # Gem-platform spelling — the JVM branch normalizes the same
-      # way ("powerpc64le" has no "ppc64le" substring, so the raw
-      # RbConfig name would miss the tier by construction).
-      cpu = "ppc64le" if cpu == "powerpc64le"
       host = Leptris::XML::FFI.vendor_platforms_for(
         "#{cpu}-" + (host_os =~ /darwin/ ? "darwin" : "linux"))
       expect(resolved).to eq(host)

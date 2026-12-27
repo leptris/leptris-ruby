@@ -521,15 +521,11 @@ class Leptris::XML::Element < Leptris::XML::Node
     # splice, so the full path's lift must run FIRST and the source
     # original is removed after (move semantics).
     if Leptris::XML::Element.foreign_to?(node, @document)
-      ensure_writable!
-      unless Leptris::XML::Element.skip_adoption_lift?(node)
-        Leptris::XML::Element.lift_namespaces_for_adoption(node, namespaces)
+      return splice_foreign(node, namespaces) do
+        Leptris::XML::FFI.check_status(
+          Leptris::XML::FFI.leptris_element_prepend_child(c_ptr, node.c_ptr))
+        Leptris::XML::FFI.leptris_node_first_child(c_ptr)
       end
-      Leptris::XML::FFI.check_status(
-        Leptris::XML::FFI.leptris_element_prepend_child(c_ptr, node.c_ptr))
-      Leptris::XML::Node.invalidate_cross_document!(node, @document)
-      node.parent&.remove_child(node)
-      return children.to_a.first
     end
     if native_fast_children?
       unless Leptris::XML::Native.insert_binding_child(
@@ -559,17 +555,11 @@ class Leptris::XML::Element < Leptris::XML::Node
     # stale children afterwards (bump before the splice: a failed
     # mutation merely discards memos).
     if Leptris::XML::Element.foreign_to?(node, @document)
-      ensure_writable!
-      unless Leptris::XML::Element.skip_adoption_lift?(node)
-        Leptris::XML::Element.lift_namespaces_for_adoption(node, namespaces_for_sibling)
+      return splice_foreign(node, namespaces_for_sibling) do
+        Leptris::XML::FFI.check_status(
+          Leptris::XML::FFI.leptris_element_insert_after(c_ptr, node.c_ptr))
+        Leptris::XML::FFI.leptris_node_next_sibling(c_ptr)
       end
-      @document&.advance_version
-      @document&.retain_source_document!(node.document)
-      Leptris::XML::FFI.check_status(
-        Leptris::XML::FFI.leptris_element_insert_after(c_ptr, node.c_ptr))
-      Leptris::XML::Node.invalidate_cross_document!(node, @document)
-      node.parent&.remove_child(node)
-      return self.next_sibling
     end
     if native_fast_children?
       unless Leptris::XML::Native.insert_binding_child(
@@ -596,17 +586,11 @@ class Leptris::XML::Element < Leptris::XML::Node
     # the installed copy (self's new previous sibling). #543: the
     # raw-FFI lanes advance the version like the C-bound face.
     if Leptris::XML::Element.foreign_to?(node, @document)
-      ensure_writable!
-      unless Leptris::XML::Element.skip_adoption_lift?(node)
-        Leptris::XML::Element.lift_namespaces_for_adoption(node, namespaces_for_sibling)
+      return splice_foreign(node, namespaces_for_sibling) do
+        Leptris::XML::FFI.check_status(
+          Leptris::XML::FFI.leptris_element_insert_before(c_ptr, node.c_ptr))
+        Leptris::XML::FFI.leptris_node_previous_sibling(c_ptr)
       end
-      @document&.advance_version
-      @document&.retain_source_document!(node.document)
-      Leptris::XML::FFI.check_status(
-        Leptris::XML::FFI.leptris_element_insert_before(c_ptr, node.c_ptr))
-      Leptris::XML::Node.invalidate_cross_document!(node, @document)
-      node.parent&.remove_child(node)
-      return self.previous_sibling
     end
     if native_fast_children?
       unless Leptris::XML::Native.insert_binding_child(
@@ -655,32 +639,25 @@ class Leptris::XML::Element < Leptris::XML::Node
       return
     end
     cross = nodes.any? { |n| Leptris::XML::Element.foreign_to?(n, @document) }
-    if native_fast_children?
+    # Foreign/docless batches take the per-child installed-address
+    # path (#784): the batch native face copies by reference-report
+    # only and cannot re-home the caller's wrappers. Same-document
+    # batches keep the one-crossing fast path.
+    if native_fast_children? && !cross
       addrs = nodes.map { |n| n.c_address }
       done = Leptris::XML::Native.append_binding_children(
         @document, @c_address, addrs)
       done = 0 unless done.is_a?(Integer)
       if done >= nodes.size
-        nodes.each do |n|
-          Leptris::XML::Node.invalidate_cross_document!(n, @document)
-          remove_from_source_original(n) if cross
-        end
-        # 1.9.304 (#1528): foreign children were adopted by COPY —
-        # hand back the installed in-tree wrappers.
-        return cross ? children.to_a.last(nodes.size) : nodes
+        nodes.each { |n| Leptris::XML::Node.invalidate_cross_document!(n, @document) }
+        return nodes
       end
-      nodes[0, done].each do |n|
-        Leptris::XML::Node.invalidate_cross_document!(n, @document)
-        remove_from_source_original(n) if cross
-      end
+      nodes[0, done].each { |n| Leptris::XML::Node.invalidate_cross_document!(n, @document) }
       nodes = nodes[done..]
     end
     if cross
-      nodes.each do |n|
-        append_installed(n)
-        remove_from_source_original(n)
-      end
-      return children.to_a.last(nodes.size)
+      nodes.each { |n| append_installed(n) }
+      return nodes
     end
     nodes.each { |n| add_child(n) }
     nodes
@@ -876,25 +853,82 @@ class Leptris::XML::Element < Leptris::XML::Node
     end
   end
   # Cross-document append (1.9.304, #1528): the engine deep-copies
-  # the foreign node at the splice, so the installed node is this
-  # element's LAST child — re-wrap it and return that. The binding
-  # keeps its historical MOVE semantics on top: namespaces are
-  # lifted BEFORE the copy (declarations survive), and the source
-  # original is removed after (the source loses the node, as
-  # every pre-304 caller observed).
+  # the foreign node at the splice (or moves it by reference when
+  # the source was absorbed, #1548) — the installed node is this
+  # element's LAST child. The binding keeps its historical MOVE
+  # semantics on top: namespaces are lifted BEFORE the copy
+  # (declarations survive), the source original is removed after
+  # (unless the engine moved by reference), and the caller's
+  # wrapper is re-homed onto the INSTALLED node (#784): its
+  # #document/#parent answer this tree and its address is the
+  # installed node, so the source document is no longer referenced
+  # and can be collected.
   def append_installed(node)
     ensure_writable!
     unless Leptris::XML::Element.skip_adoption_lift?(node)
       Leptris::XML::Element.lift_namespaces_for_adoption(node, namespaces)
     end
-    Leptris::XML::FFI.check_status(
-      Leptris::XML::FFI.leptris_element_add_child_addr(
-        @c_address, node.c_address))
+    installed_addr =
+      if node.is_a?(Leptris::XML::Element)
+        # #1636 installed-address face: reports the effective node
+        # (the copy, or the argument itself for a same-doc/absorbed
+        # move). Element-typed only — the engine's doc resolution
+        # reads element-form fields.
+        out = ::FFI::MemoryPointer.new(:uint64)
+        Leptris::XML::FFI.check_status(
+          Leptris::XML::FFI.leptris_element_add_child_addr_installed(
+            @c_address, node.c_address, out))
+        out.read_uint64
+      else
+        Leptris::XML::FFI.check_status(
+          Leptris::XML::FFI.leptris_element_add_child_addr(
+            @c_address, node.c_address))
+        last_installed&.c_address
+      end
     Leptris::XML::Node.invalidate_cross_document!(node, @document)
     remove_from_source_original(node)
-    last_installed
+    if installed_addr
+      Leptris::XML::Node.rebase_installed!(node, installed_addr, @document)
+    end
+    node
   end
   private :append_installed
+
+  # Cross-document splice through an engine face that does not report
+  # the installed address (prepend_child / add_next_sibling /
+  # add_previous_sibling). The block performs the FFI splice and
+  # returns the installed node's raw pointer (the splice position;
+  # nil when the splice chained a detached node with no parent).
+  #
+  # Engine facts (#1528/#1548): a foreign node is ADOPTED BY COPY —
+  # the installed copy is carved in THIS pool and the source original
+  # is removed (the binding's move semantics); an ABSORBED source
+  # moves by reference — the node is already owned by this document,
+  # there is nothing to remove from the source, and the target
+  # retains the source handle (the borrow guarantee, #1866). A copy
+  # donor owes NO retention: nothing in this tree borrows its pool.
+  # The caller's wrapper is re-homed onto the installed node (#784):
+  # #document/#parent answer this tree, the address is the installed
+  # node — Nokogiri's moved-node contract.
+  def splice_foreign(node, lift_scope)
+    ensure_writable!
+    source = node.document
+    unless Leptris::XML::Element.skip_adoption_lift?(node)
+      Leptris::XML::Element.lift_namespaces_for_adoption(node, lift_scope)
+    end
+    borrowed = !source.nil? && source.absorbed_into?(@document)
+    installed_ptr = yield
+    Leptris::XML::Node.invalidate_cross_document!(node, @document)
+    remove_from_source_original(node) unless borrowed
+    @document&.retain_source_document!(source) if borrowed
+    if installed_ptr && !installed_ptr.null? &&
+       !Leptris::XML::FFI.leptris_node_parent(installed_ptr).null?
+      Leptris::XML::Node.rebase_installed!(
+        node, installed_ptr.address, @document)
+    end
+    node
+  end
+  private :splice_foreign
 
   # 1.9.304 (#1528): a foreign child appended to this document was
   # adopted by COPY — remove the ORIGINAL from its source document
