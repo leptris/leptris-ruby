@@ -22,6 +22,7 @@
 
 require "rbconfig"
 require "fileutils"
+require_relative "prerelease_ruby_gate"
 
 # Symbol-table fallback for the export gate (no fiddle): `nm -g` when
 # binutils is present, else the raw bytes — the init name rides an ELF/Mach-O
@@ -44,32 +45,12 @@ minor_us = minor.tr(".", "_")
 ext = RUBY_PLATFORM.include?("darwin") ? ".bundle" : ".so"
 
 # A released minor's bundle must come from a released interpreter
-# (#763). A prerelease Ruby is a different build than the final even
-# where the ABI number matches — the 4.1 bundles in 1.10.12.0 were
-# compiled by 4.1.0-preview2 and are re-cut on 4.1.0 final — and the
-# bundle records nothing about which one built it, so the only place
-# the distinction can be enforced is here, before the compile.
-#
-# RUBY_VERSION is NOT the prerelease signal: a 4.1.0preview2 build
-# reports RUBY_VERSION "4.1.0" exactly like the final, and carries the
-# marker only in RUBY_DESCRIPTION ("ruby 4.1.0preview2 (...)"), with
-# RUBY_PATCHLEVEL at -1 where a released build has a patchlevel >= 0.
-# A check written against RUBY_VERSION therefore matches nothing and
-# passes every prerelease — the trap this gate exists to close.
-#
-# A lane that deliberately exercises a prerelease interpreter opts in
-# with LEPTRIS_PRERELEASE_RUBY=1; the release train never sets it.
-prerelease_ruby =
-  RUBY_PATCHLEVEL.negative? ||
-  RUBY_DESCRIPTION.match?(/(?:preview|rc)\d*/)
-if prerelease_ruby && ENV["LEPTRIS_PRERELEASE_RUBY"] != "1"
-  abort "refusing to build the native_#{minor_us} bundle with the " \
-        "prerelease interpreter #{RUBY_DESCRIPTION}: a platform gem's " \
-        "bundle for a released minor must be built by that minor's " \
-        "released Ruby (leptris-ruby#763). Set " \
-        "LEPTRIS_PRERELEASE_RUBY=1 for a lane that only probes a " \
-        "prerelease toolchain."
-end
+# (#763): the predicate, its version-token anchor and the probe-lane
+# opt-in live in ext/prerelease_ruby_gate.rb (the org native-layer
+# pattern, shared with yeptris-ruby) so every build entry point asks ONE
+# gate — the unanchored marker once refused a released 3.3.14 on every
+# aarch64 cell ("rc" inside the host tag).
+Leptris::PrereleaseRubyGate.check!
 
 Dir.chdir(ext_dir) do
   # Force a clean compile on every invocation (stale objects from
