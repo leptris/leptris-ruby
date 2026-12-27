@@ -54,6 +54,14 @@ module LeptrisRelease
     RbConfig::CONFIG["host_os"].to_s =~ /mswin|mingw|cygwin/ ? true : false
   end
 
+  # Only the engines that genuinely compile MRI C extensions build the
+  # native read layer — the same predicate ext/leptris/native/extconf.rb
+  # routes to its no-op Makefile (JRuby carries an mkmf STUB whose
+  # Makefile dies on ruby.h).
+  def native_ext_engine?(engine = RUBY_ENGINE)
+    %w[ruby truffleruby].include?(engine)
+  end
+
   def darwin?
     RbConfig::CONFIG["host_os"].to_s =~ /darwin/ ? true : false
   end
@@ -238,6 +246,17 @@ module LeptrisRelease
   # native_<maj>_<min>.<ext> — the artifact name the per-minor
   # completeness gate and native_layer's require both expect.
   def native_ext!
+    # A no-mkmf engine (JRuby) cannot build the layer: `rake compile`
+    # invokes this task, so without the guard the whole compile dies on
+    # ruby.h (leptris-ruby#781's jruby source-install leg). The engine
+    # library compile staged still ships; install rides the vendored
+    # binaries through the FFI surface, exactly as extconf.rb's no-op
+    # Makefile does on the gem-install path.
+    unless native_ext_engine?
+      warn "native:ext: #{RUBY_ENGINE} cannot build MRI C extensions — " \
+           "skipping the native read layer (the FFI surface applies)"
+      return nil
+    end
     staged = Dir.glob(File.join(root, "lib", "libleptris.{so,dylib,dll}")).first
     if staged.nil?
       abort "native:ext: no engine library staged under lib/ — run `rake compile` " \
