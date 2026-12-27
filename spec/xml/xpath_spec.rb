@@ -536,8 +536,11 @@ RSpec.describe "xpath per-call wrapper cost (leptris/leptris#2497)" do
     expect(results.uniq).to eq([1])
     # pre-fix 13: the splat Array, 4 parse_search_args objects, a minted
     # releaser Method, and the AutoPointer mint (pointer + Releaser +
-    # finalizer bookkeeping) around the one FFI result pointer.
-    expect(per_call).to be < 8
+    # finalizer bookkeeping) around the one FFI result pointer. The
+    # post-fix count is 5 on darwin/linux and 8.2 on windows-11-arm
+    # (ruby 3.4 there mints extra handle bookkeeping), so the bound
+    # stays < 10 — pre-fix (13) still fails it.
+    expect(per_call).to be < 10
   end
 
   it "bounds the first query on a fresh document (the harness shape)" do
