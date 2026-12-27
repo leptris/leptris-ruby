@@ -57,9 +57,6 @@ module Leptris
           end
           cpu = RbConfig::CONFIG["host_cpu"].to_s
           cpu = "aarch64" if cpu.empty?
-          # RbConfig says "powerpc64le"; the gem/vendor tier is
-          # "ppc64le-linux-gnu" (the gem platform spelling).
-          cpu = "ppc64le" if cpu == "powerpc64le"
           os = host_os =~ /darwin/ ? "darwin" : "linux"
           ruby_platform = "#{cpu}-#{os}"
         end
@@ -72,8 +69,13 @@ module Leptris
         # "armeb-linux", ...). Never matches aarch64 ("aarch" has
         # no "arm" substring).
         when /arm.*linux/ then %w[arm-linux-gnu arm-linux-musl]
-        # POWER8+ little-endian and IBM Z (qemu-built platform gems)
-        when /ppc64le.*linux/ then %w[ppc64le-linux-gnu]
+        # POWER8+ little-endian and IBM Z (qemu-built platform gems).
+        # The vendor dir carries the release matrix's gem-platform
+        # name — "powerpc64le-linux-gnu", the RUBY_PLATFORM a ppc64le
+        # Linux Ruby reports (leptris-ruby#788). The bare "ppc64le"
+        # spelling is accepted from the host string only; both map to
+        # the canonical dir.
+        when /powerpc64le.*linux|ppc64le.*linux/ then %w[powerpc64le-linux-gnu]
         when /s390x.*linux/ then %w[s390x-linux s390x-linux-musl]
         else []
         end
