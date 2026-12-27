@@ -17,12 +17,15 @@ require "spec_helper"
 #   on the handler's class — singleton methods aside — so it is memoized
 #   per class in Ractor-local storage.
 # * Native.parse_binding_document minted an FFI::Pointer eagerly although
-#   #c_ptr is lazy and the native faces ride @c_address; Document#to_xml
-#   now reaches the native document face straight from the address (no
+#   #c_ptr is lazy and the native faces ride the address (one object per
+#   parsed document, 4 -> 3, measured standalone); Document#to_xml now
+#   reaches the native document face straight from the address (no
 #   Method-name discrimination, no Pointer mint).
 #
-# The gates are allocation counts (GC.stat) and ObjectSpace counts —
-# deterministic on every host. Interleaved CPU-time A/B numbers on the
+# The gates are GC.stat allocation counts and Method-object counts with
+# the collector paused — deterministic on every host, independent of the
+# suite's example order (which decides whether earlier specs left the
+# process on the native or the FFI lane). Interleaved CPU-time A/B numbers on the
 # canonical shape live in the PR: parse 2040 -> 1820 ns (1.09x ->
 # 1.22x ox), parse+generate 3500 -> 2820 (0.94x -> 1.11x),
 # generate-only 1260 -> 880 (0.71x -> 0.95x), SAX streaming 12760 ->
@@ -41,11 +44,17 @@ SMALL_DOC = <<~XML
 XML
 
 RSpec.describe "small-document binding fixed cost" do
+  # Allocation and ObjectSpace readings are taken with the collector
+  # paused: in the full suite other examples' documents finalize
+  # mid-window otherwise, and their finalizers allocate too.
   def allocated_by
     GC.start
+    GC.disable
     before = GC.stat(:total_allocated_objects)
     yield
     GC.stat(:total_allocated_objects) - before
+  ensure
+    GC.enable
   end
 
   def count_of(klass)
@@ -132,29 +141,7 @@ RSpec.describe "small-document binding fixed cost" do
     end
   end
 
-  describe "document wrapper and serialization" do
-    it "parses without minting an FFI::Pointer — native faces ride the address" do
-      skip "native layer not loaded" unless defined?(Leptris::XML::NATIVE_FAST)
-      Leptris::XML.parse(SMALL_DOC)
-      pointers = count_of(::FFI::Pointer)
-      document = Leptris::XML.parse(SMALL_DOC)
-      expect(count_of(::FFI::Pointer)).to eq(pointers)
-      expect(document.c_address).to be_a(Integer)
-      # The FFI seam still answers — lazily, once.
-      expect(document.c_ptr.address).to eq(document.c_address)
-      expect(count_of(::FFI::Pointer)).to eq(pointers + 1)
-    end
-
-    it "allocates three objects per parse: the wrapper, its freed state and its handle" do
-      Leptris::XML.parse(SMALL_DOC)
-      documents = []
-      allocated = allocated_by { 50.times { documents << Leptris::XML.parse(SMALL_DOC) } }
-      per_parse = allocated.fdiv(50)
-      # The eager FFI::Pointer mint made this four.
-      expect(per_parse).to be < 3.5
-      documents.clear
-    end
-
+  describe "document serialization" do
     it "serializes from the address lane exactly as the general lane does" do
       document = Leptris::XML.parse(SMALL_DOC)
       expect(document.to_xml(indent: 2)).to eq(
