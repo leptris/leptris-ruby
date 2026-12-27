@@ -513,3 +513,56 @@ RSpec.describe "xpath result stays lazy until iterated (leptris-ruby#775)" do
     expect(set.size).to eq(400)
   end
 end
+
+# leptris/leptris#2497: on the small canonical document the engine's own
+# eval is ~0.1-0.25 us, while Document#xpath(expr).size cost ~2.8 us and
+# TWELVE objects per call — the wrapper mint, not the query, was the
+# small-document row. Three cuts: a single-String fast path through
+# parse_search_args, one shared AutoPointer releaser (no Method per
+# result), and a native TypedData handle that owns the lazy NodeSet's
+# result instead of an FFI::AutoPointer (5 objects + a Releaser mint).
+# The bounds below FAIL on the pre-fix binding (13 objects on a warm
+# document, 26 on the first query of a fresh one) and pass on both
+# ownership paths (native TypedData handle / FFI AutoPointer fallback).
+RSpec.describe "xpath per-call wrapper cost (leptris/leptris#2497)" do
+  let(:doc) { Leptris::XML.parse("<r><user id='101'><name>a</name></user></r>") }
+
+  it "answers a warm small-document query in a bounded number of objects" do
+    doc.xpath("//user[@id='101']").size # warm: expression cache + doc handles
+    GC.start
+    before = GC.stat(:total_allocated_objects)
+    results = 20.times.map { doc.xpath("//user[@id='101']").size }
+    per_call = (GC.stat(:total_allocated_objects) - before) / 20.0
+    expect(results.uniq).to eq([1])
+    # pre-fix 13: the splat Array, 4 parse_search_args objects, a minted
+    # releaser Method, and the AutoPointer mint (pointer + Releaser +
+    # finalizer bookkeeping) around the one FFI result pointer.
+    expect(per_call).to be < 8
+  end
+
+  it "bounds the first query on a fresh document (the harness shape)" do
+    Leptris::XML.parse("<r><user/></r>").xpath("//user") # warm the caches
+    docs = 5.times.map do
+      Leptris::XML.parse("<r><user id='101'><name>a</name></user></r>")
+    end
+    GC.start
+    before = GC.stat(:total_allocated_objects)
+    docs.each { |d| expect(d.xpath("//user[@id='101']").size).to eq(1) }
+    per_doc = (GC.stat(:total_allocated_objects) - before) / 5.0
+    # pre-fix 26 per fresh document; the document's own handle minting
+    # (c_ptr, identity cache) is the remainder.
+    expect(per_doc).to be < 22
+  end
+
+  it "keeps the result readable and releasable across the native handle" do
+    set = doc.xpath("//user")
+    expect(set.size).to eq(1)
+    expect(set.first["id"]).to eq("101")
+    expect(set.to_a.size).to eq(1)
+    # many discarded lazy sets: the new dfree must release each result
+    # exactly once (a double free here aborts the process)
+    200.times { doc.xpath("//user").size }
+    GC.start
+    expect(doc.xpath("//name").first.content).to eq("a")
+  end
+end
