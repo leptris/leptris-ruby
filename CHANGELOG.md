@@ -19,6 +19,44 @@
 
 ### Fixed
 
+- **Cross-document attach re-homes the caller's node and stops pinning
+  the source document (leptris-ruby#784).** Three defects in one
+  contract: (1) `add_next_sibling` / `add_previous_sibling` called
+  `retain_source_document!` for EVERY foreign node, pinning each
+  source `Document` (and its engine document) for the target's whole
+  life — but the engine ADOPTS BY COPY at a cross-document splice
+  (#1528), so nothing in the target tree borrows the source pool (the
+  reporter's shape: 5 001 live documents after 5 000 inserts).
+  Retention is now owed only by a BORROW — an absorbed (#1548)
+  source whose splice moved nodes by reference. (2) The caller's
+  wrapper kept answering the SOURCE: `Node#document` returned the
+  source document and its address named the detached source original,
+  because the installed copy was a different C node the wrapper was
+  never re-pointed at. Every cross-document attach (`add_child`,
+  `prepend_child`, `add_next_sibling`, `add_previous_sibling`,
+  `append_children`, `Document#root=`) now re-homes the caller's
+  object onto the INSTALLED node: `node.document ==
+  parent.document`, `node.parent == parent`, the address is the
+  installed node (the copy, or the moved original for an absorbed
+  source), every version-stamped memo is dropped, and the target's
+  identity cache answers the caller's object. Consequence of the same
+  bug: absorbed-source splices through the sibling/prepend faces
+  REMOVED the just-installed node (the post-splice removal read the
+  target parent) — those paths now skip the source-side removal for
+  moves. (3) Absorb retention is bounded: an absorbed source that only
+  ever donated copies is released when its `Document` is dropped
+  instead of staying anchored for the absorber's life. The release
+  rides the engine's new `leptris_document_unabsorb` (leptris/leptris,
+  same wave — refused while any moved node is still reachable from
+  the absorber's tree, so the #1548/#1557 move guarantee is
+  unchanged); it is soft-attached at `Document#free`, the native
+  handle's dfree and the no-native finalizer, and engines without the
+  symbol keep the absorb lifetime exactly as before. Specs:
+  `spec/xml/cross_document_attach_784_spec.rb` (14 ungated + 2 gated
+  on the engine face); the #1528 assertion that pinned the stale
+  `foreign.document == scratch` answer now pins the moved-node
+  contract.
+
 - **Dropped documents release their pages at GC — the release path was
   never the defect (leptris-ruby#778; fixed in the engine, rides the
   next engine pin).** `Document.parse`'s NATIVE_FAST lane attaches the

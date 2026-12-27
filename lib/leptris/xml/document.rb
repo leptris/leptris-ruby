@@ -339,10 +339,32 @@ class Leptris::XML::Document
     proc do
       next if freed.state == :freed
       freed.state = :freed
-      Leptris::XML::FFI.leptris_document_free(::FFI::Pointer.new(address))
+      ptr = ::FFI::Pointer.new(address)
+      # leptris-ruby#784: bounded absorb retention — a copy-donor
+      # source's link is released first (refused while borrowed).
+      if defined?(Leptris::XML::FFI) &&
+         Leptris::XML::FFI.respond_to?(:leptris_document_unabsorb)
+        Leptris::XML::FFI.leptris_document_unabsorb(ptr)
+      end
+      Leptris::XML::FFI.leptris_document_free(ptr)
     end
   end
   private_class_method :finalizer
+
+  # leptris-ruby#784: an absorbed source that borrowed nothing (no
+  # node of its pool is reachable from the absorber's tree) releases
+  # its absorb link before the free, so the free is the REAL release
+  # instead of staying anchored for the absorber's life. The engine
+  # refuses while any moved node remains — the #1548 move guarantee.
+  # Engines without the face keep the absorb lifetime unchanged.
+  def release_absorb_link(ptr)
+    return unless Leptris::XML::FFI.respond_to?(:leptris_document_unabsorb)
+
+    Leptris::XML::FFI.leptris_document_unabsorb(ptr)
+  rescue StandardError
+    nil
+  end
+  private :release_absorb_link
 
   def root
     raise Leptris::XML::UseAfterFreeError if @freed.state == :freed
@@ -474,12 +496,23 @@ class Leptris::XML::Document
         Leptris::XML::FFI.leptris_document_set_root(c_ptr, element.c_ptr))
       @version += 1
     end
+    if cross
+      # Re-home the caller's wrapper onto the installed root (#784):
+      # the engine deep-copies the foreign root into THIS pool and
+      # reports the copy through set_root_ex — the source original
+      # is no longer the caller's node. #document/#parent answer
+      # this document and the address is the installed copy.
+      Leptris::XML::Node.invalidate_cross_document!(element, self)
+      unless installed_ptr.nil? || installed_ptr.null?
+        Leptris::XML::Node.rebase_installed!(
+          element, installed_ptr.address, self)
+      end
+    end
     # Seed the root memo through wrap: a cross-document element
     # must enter THIS document's identity cache with @document
     # pointing here, not ride its source-document wrapper.
     @root = Leptris::XML::Node.wrap(installed_ptr || element.c_ptr, self)
     @root_version = @version
-    Leptris::XML::Node.invalidate_cross_document!(element, self)
     element
   end
 
@@ -683,6 +716,12 @@ class Leptris::XML::Document
   # release, and a source that outlives it (engine #1557) performs
   # the release itself. Chaining rejects (an absorbed document
   # cannot absorb or be absorbed again). Returns self.
+  #
+  # Retention is bounded (#784): the anchor keeps +other+'s pool ONLY
+  # while a node moved out of it (by reference) lives in this tree.
+  # A source that only ever donated copies — nothing of its pool is
+  # reachable here — is released when its own Document is dropped
+  # (engine leptris_document_unabsorb, refused while borrowed).
   def absorb(other)
     raise Leptris::XML::UseAfterFreeError if @freed.state == :freed
     unless other.is_a?(Leptris::XML::Document)
@@ -712,9 +751,13 @@ class Leptris::XML::Document
     !@absorbed_into.nil?
   end
 
-  # leptris#1866: cross-document adoption lifetime anchor — the
-  # target document keeps the source alive so no wrapper/cache can
-  # outlive the source arena (standoc svg cleanup crash).
+  # leptris#1866 / leptris-ruby#784: lifetime anchor for a BORROWED
+  # source — an absorbed source whose splice moved nodes by reference
+  # (engine #1548), so its pool now backs part of this tree. The
+  # target keeps the source handle so no wrapper/cache can outlive
+  # the source arena. A copy-donor source is NEVER retained: the
+  # #1528 cross-document splice adopts BY COPY into this pool, so
+  # nothing here borrows its pool and the caller may drop it.
   def retain_source_document!(source)
     return unless source.is_a?(Leptris::XML::Document)
     return if source.equal?(self)
@@ -727,9 +770,13 @@ class Leptris::XML::Document
     @freed.state = :freed
     # An absorbed source's pool belongs to its absorber: for it this
     # call drops the handle, or — once the absorber died first — is
-    # the real release the engine deferred to it.
+    # the real release the engine deferred to it. #784: a source
+    # that only ever donated copies has its absorb link released
+    # first, so this call IS the real release (bounded retention).
     unless c_ptr.nil?
-      Leptris::XML::FFI.leptris_document_free(c_ptr)
+      ptr = c_ptr
+      release_absorb_link(ptr)
+      Leptris::XML::FFI.leptris_document_free(ptr)
     end
     @c_ptr = nil
     @c_address = nil
