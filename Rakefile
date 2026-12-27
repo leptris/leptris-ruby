@@ -644,7 +644,13 @@ platforms = [
   "arm64-darwin",
   "arm-linux-gnu",
   "arm-linux-musl",
-  "ppc64le-linux-gnu",
+  # POWER8+ LE: the gem platform is the host Ruby's RUBY_PLATFORM
+  # spelling — a ppc64le Linux Ruby reports "powerpc64le-linux-gnu"
+  # and Gem::Platform#=== compares the cpu literally, so the
+  # docker/qemu arch spelling ("ppc64le") never matches a real host
+  # (leptris-ruby#788). The qemu arch stays "ppc64le"; only the gem
+  # platform carries the canonical name.
+  "powerpc64le-linux-gnu",
   "s390x-linux-musl",
 ]
 

@@ -57,6 +57,28 @@
   `foreign.document == scratch` answer now pins the moved-node
   contract.
 
+- **The POWER8+ LE platform gem is published under a name a real host
+  can select (leptris-ruby#788).** The release matrix named it
+  `ppc64le-linux-gnu` — the docker/qemu arch spelling — but a ppc64le
+  Linux Ruby reports `RUBY_PLATFORM = "powerpc64le-linux-gnu"`, and
+  `Gem::Platform#===` compares the cpu literally
+  (`Gem::Platform.new("ppc64le-linux-gnu") ===
+  Gem::Platform.new("powerpc64le-linux-gnu")` is `false` on RubyGems
+  4.0.20), so every release that carried the tier (1.10.11.0 through
+  1.10.18.0 — all seven) shipped a gem no powerpc64le host ever
+  installed: those hosts silently fell back to the source gem and
+  compiled the engine. The gem is now published as
+  `powerpc64le-linux-gnu`, the canonical spelling yeptris and teptris
+  already use; the docker/qemu arch stays `linux/ppc64le`. No
+  transition duplicate of the old name — nothing could be selecting
+  it. The ruby variant's vendor tier is renamed with it (the release
+  assembly names `lib/leptris/vendor/<platform>/` after the matrix row),
+  the FFI loader resolves both host spellings to that tier, and its
+  JVM branch no longer rewrites RbConfig's `powerpc64le` to the arch
+  spelling. Guarded in `spec/platform_gem_naming_spec.rb`: the platform
+  must match the host's platform object, and the release matrix must
+  release exactly the platforms the rake packaging tasks define.
+  Alignment: leptris/.github#1 (misalignment 4).
 - **Dropped documents release their pages at GC — the release path was
   never the defect (leptris-ruby#778; fixed in the engine, rides the
   next engine pin).** `Document.parse`'s NATIVE_FAST lane attaches the
