@@ -637,6 +637,15 @@ class Leptris::XML::Document
   # display-oriented and not round-trip-guaranteed).
   def to_xml(indent: 0, no_decl: false, encoding: nil, indent_text: false)
     raise Leptris::XML::UseAfterFreeError if @freed.state == :freed
+    # Native lane straight from the address: skips the Method-name
+    # discrimination in Serialization.to_xml and the FFI::Pointer
+    # mint (~0.3us on a small-document serialize). indent_text shapes
+    # and the FFI fallback keep the general path below.
+    if indent_text == false && @c_address &&
+       defined?(Leptris::XML::NATIVE_FAST)
+      return Leptris::XML::Serialization.document_xml(
+        @c_address, indent: indent, no_decl: no_decl, encoding: encoding)
+    end
     return "" if c_ptr.nil?
     case indent_text
     when String

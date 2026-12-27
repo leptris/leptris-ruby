@@ -3893,8 +3893,10 @@ static VALUE build_binding_document(void *doc)
 
     doc_addr = ULL2NUM((uint64_t)(uintptr_t)doc);
     new_doc = rb_obj_alloc(c_b_document);
-    rb_iv_set(new_doc, "@c_ptr",
-              rb_funcall(c_ffi_pointer, id_ptr_new, 1, doc_addr));
+    /* @c_ptr stays nil: the lazy c_ptr accessor mints the
+     * FFI::Pointer only when an FFI-seam caller needs it (native
+     * faces ride @c_address) — one object less per parsed document. */
+    rb_iv_set(new_doc, "@c_ptr", Qnil);
     rb_iv_set(new_doc, "@c_address", doc_addr);
     freed = rb_funcall(c_b_freed, id_freed_new, 1, ID2SYM(id_alive));
     rb_iv_set(new_doc, "@freed", freed);

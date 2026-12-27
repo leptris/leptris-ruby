@@ -39,6 +39,7 @@ class Leptris::XML::SAX::Parser
     @document = handler
     @handler_struct = nil
     @dispatched_kinds = nil
+    @native_kinds_mask = nil
   end
 
   # The handler struct (eleven FFI::Function callbacks + the C
@@ -163,35 +164,65 @@ class Leptris::XML::SAX::Parser
   # its kind bitmask from it; the FFI fallback builds its callback
   # struct from the same decisions.
   def dispatched_kinds
-    @dispatched_kinds ||= begin
-      kinds = {}
-      {
-        start_document: :start_document,
-        end_document: :end_document,
-        start_element: :start_element,
-        end_element: :end_element,
-        characters: :characters,
-        comment: :comment,
-        cdata_block: :cdata,
-        processing_instruction: :pi,
-        start_prefix_mapping: :start_prefix,
-        end_prefix_mapping: :end_prefix,
-        error: :error,
-      }.each do |method_name, kind|
-        next unless overridden?(method_name)
-        kinds[kind] =
-          if method_name == :start_element &&
-              @document.method(:start_element).arity == 1
-            :one_arg
-          else
-            true
-          end
-      end
-      kinds
-    end
+    @dispatched_kinds ||= (cached_kinds_and_mask || compute_kinds_and_mask)[0]
   end
 
   private
+
+  # Computing the kind map walks eleven Method objects (~4us) and,
+  # unless the handler instance carries singleton methods, depends
+  # only on the handler's class. Callers construct a fresh Parser per
+  # document (the serialbench harness does), so the per-class result
+  # is memoized in Ractor-local storage (Ractor.current slots — the
+  # same mechanism Serialization uses; a module-level mutable cache
+  # would not be Ractor-safe). A handler whose class gains methods
+  # after its first parse keeps the cached map.
+  def cached_kinds_and_mask
+    return nil unless @document.singleton_methods.empty?
+
+    cache = (Ractor.current[:__leptris_sax_kinds_cache__] ||= {})
+    cache[@document.class] ||= compute_kinds_and_mask
+  end
+
+  def compute_kinds_and_mask
+    kinds = {}
+    {
+      start_document: :start_document,
+      end_document: :end_document,
+      start_element: :start_element,
+      end_element: :end_element,
+      characters: :characters,
+      comment: :comment,
+      cdata_block: :cdata,
+      processing_instruction: :pi,
+      start_prefix_mapping: :start_prefix,
+      end_prefix_mapping: :end_prefix,
+      error: :error,
+    }.each do |method_name, kind|
+      next unless overridden?(method_name)
+      kinds[kind] =
+        if method_name == :start_element &&
+            @document.method(:start_element).arity == 1
+          :one_arg
+        else
+          true
+        end
+    end
+    mask = mask_from_kinds(kinds)
+    [kinds.freeze, mask].freeze
+  end
+
+  def mask_from_kinds(kinds)
+    mask = 0
+    kinds.each do |kind, mode|
+      if kind == :start_element
+        mask |= (mode == :one_arg ? (1 << 2) : (1 << 3))
+      else
+        mask |= NATIVE_KIND_BITS.fetch(kind, 0)
+      end
+    end
+    mask
+  end
 
   def native_fast?
     defined?(Leptris::XML::NATIVE_FAST)
@@ -217,15 +248,7 @@ class Leptris::XML::SAX::Parser
   private_constant :NATIVE_KIND_BITS
 
   def native_kinds_mask
-    mask = 0
-    dispatched_kinds.each do |kind, mode|
-      if kind == :start_element
-        mask |= (mode == :one_arg ? (1 << 2) : (1 << 3))
-      else
-        mask |= NATIVE_KIND_BITS.fetch(kind, 0)
-      end
-    end
-    mask
+    @native_kinds_mask ||= (cached_kinds_and_mask || compute_kinds_and_mask)[1]
   end
 
   # Build a LeptrisSAXHandler struct populated with FFI::Function callbacks
