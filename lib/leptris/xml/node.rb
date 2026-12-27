@@ -320,26 +320,45 @@ class Leptris::XML::Node
   # Every version-stamped read memo is keyed on the owning document's
   # version; after a rebase the document AND the native node change,
   # so a stamp from the old life can never be compared (two
-  # documents may carry the same version counter). Drop them all.
+  # documents may carry the same version counter). Drop stamps AND
+  # values: a retained value is a wrapper minted under the SOURCE
+  # document (a parent, a child list) — keeping it pinned the source
+  # for the moved node's whole life (#784, the FFI-lane shape).
   def reset_read_memos!
     invalidate_structural_stamps!
+    @parent = nil
+    @next_sibling = nil
+    @previous_sibling = nil
+    @children = nil
     @children_version = nil
+    @first_element_child = nil
     @first_element_child_version = nil
+    @element_children = nil
     @element_children_version = nil
+    @path = nil
     @path_version = nil
+    @css_path = nil
     @css_path_version = nil
+    @content = nil
     @content_version = nil
+    @name = nil
     @name_version = nil
+    @keys = nil
     @keys_version = nil
+    @values = nil
     @values_version = nil
-    @attributes_version = nil
     @attributes = nil
+    @attributes_version = nil
     @attr_values = nil
+    @attribute_pairs = nil
     @attribute_pairs_version = nil
-    @attribute_nodes_version = nil
     @attribute_nodes = nil
+    @attribute_nodes_version = nil
+    @namespace = nil
     @namespace_version = nil
+    @namespace_definitions = nil
     @namespace_definitions_version = nil
+    @namespaces = nil
     @namespaces_version = nil
     nil
   end

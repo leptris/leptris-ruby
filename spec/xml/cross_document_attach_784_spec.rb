@@ -233,13 +233,24 @@ RSpec.describe "cross-document attach retention is bounded (#784)" do
 
     20.times do |i|
       src = parse("<s><n#{i}>t</n#{i}></s>")
-      anchor.add_next_sibling(src.root.element_children.first)
+      node = src.root.element_children.first
+      # Warm the wrapper's memos against the SOURCE (the FFI lane
+      # seeds @parent here): a rebased wrapper must not keep a
+      # source-document wrapper alive through a stale memo value.
+      node.parent
+      node.children.to_a
+      anchor.add_next_sibling(node)
       src = nil
+      node = nil
     end
     20.times do |i|
       src = parse("<s><p#{i}>t</p#{i}></s>")
-      anchor.add_previous_sibling(src.root.element_children.first)
+      node = src.root.element_children.first
+      node.parent
+      node.children.to_a
+      anchor.add_previous_sibling(node)
       src = nil
+      node = nil
     end
     collect!
 
@@ -256,12 +267,17 @@ RSpec.describe "cross-document attach retention is bounded (#784)" do
 
     20.times do |i|
       src = parse("<s><c#{i}>t</c#{i}></s>")
-      doc.root.add_child(src.root.element_children.first)
+      node = src.root.element_children.first
+      node.parent
+      node.children.to_a
+      doc.root.add_child(node)
       src = nil
+      node = nil
     end
     kids = nil
     src_batch = parse("<s><b1/><b2/></s>")
     kids = src_batch.root.element_children.to_a
+    kids.each(&:parent)
     doc.root.append_children(kids)
     kids = nil
     src_batch = nil
