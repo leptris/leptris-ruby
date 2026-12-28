@@ -2208,6 +2208,45 @@ static VALUE materialize_xp_entry(VALUE document, VALUE cache,
     }
 }
 
+/* ---- xpath result ownership (leptris/leptris#2497) --------------
+ * A lazy NodeSet keeps its LeptrisXPathResult alive until GC. The FFI
+ * surface does that with FFI::AutoPointer, which mints the pointer
+ * object, a Releaser and the finalizer bookkeeping — five objects and a
+ * measured ~690 ns per xpath call, the largest single share of the
+ * small-document per-query fixed cost. Here the TypedData's data IS the
+ * result pointer: one RVALUE, freed in dfree through the dlsym'd
+ * leptris_xpath_result_free, no Ruby-level finalizer and no deferred
+ * finalization pass. The Ruby side keeps the raw pointer for its FFI
+ * reads and holds this handle purely for ownership. */
+static void rh_free(void *p)
+{
+    if (p && f_xp_free)
+        f_xp_free(p);
+}
+
+static size_t rh_size(const void *p) { (void)p; return 0; }
+
+static const rb_data_type_t rh_type = {
+    "Leptris/XML/XPathResult",
+    { 0, rh_free, rh_size, },
+    0, 0, RUBY_TYPED_FREE_IMMEDIATELY
+};
+
+static VALUE c_result_handle;
+
+/* Native.result_handle_wrap(address) -> handle owning that result.
+ * Qnil for a NULL address (the caller keeps its empty-set path). */
+static VALUE nf_result_handle_wrap(VALUE self, VALUE address)
+{
+    void *result;
+
+    (void)self;
+    result = (void *)(uintptr_t)NUM2ULL(address);
+    if (!result)
+        return Qnil;
+    return TypedData_Wrap_Struct(c_result_handle, &rh_type, result);
+}
+
 /* ---- at_xpath single-result seam (TODO.perf/16) ----------------
  * One dispatch for the hottest query shape: type check, entry-0
  * materialization through the bulk machinery, result free.
@@ -4699,6 +4738,11 @@ static void leptris_native_setup(void)
                               nf_create_binding_document, 0);
     c_doc_handle = rb_define_class_under(m_xml, "DocHandle", c_object);
     rb_undef_alloc_func(c_doc_handle);
+    c_result_handle = rb_define_class_under(m_xml, "XPathResultHandle",
+                                            c_object);
+    rb_undef_alloc_func(c_result_handle);
+    rb_define_module_function(m_native, "result_handle_wrap",
+                              nf_result_handle_wrap, 1);
     rb_define_module_function(m_native, "bulk_attributes", nf_bulk_attributes, 1);
     rb_define_module_function(m_native, "bulk_attr_faces",
                               nf_bulk_attr_faces, 2);
