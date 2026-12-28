@@ -74,7 +74,7 @@ end
 # the shared publish gate from lib/leptris/supported.rb) — this is the
 # running-minor proof.
 bundle = spec.full_require_paths.flat_map do |path|
-  Dir.glob(File.join(path, "leptris", "xml", "native_#{minor_us}.*"))
+  Dir.glob(File.join(path, "leptris", "xml", "leptris_native_#{minor_us}.*"))
 end.first
 
 if platform == "ruby"
@@ -82,14 +82,14 @@ if platform == "ruby"
   # present (extconf's documented degradation), so the bundle is expected
   # but its absence is the FFI surface by contract, not a packaging bug.
   if bundle
-    puts "gem_verify: source gem compiled native_#{minor_us} at install"
+    puts "gem_verify: source gem compiled leptris_native_#{minor_us} at install"
   else
     puts "gem_verify: source gem installed without the compiled layer " \
          "(no toolchain) — the FFI surface applies"
   end
 else
   if bundle.nil?
-    fail_gate("#{spec.full_name}: no native_#{minor_us} bundle on the require " \
+    fail_gate("#{spec.full_name}: no leptris_native_#{minor_us} bundle on the require " \
               "paths for ruby #{RUBY_VERSION}")
   end
 
