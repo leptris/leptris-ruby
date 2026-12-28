@@ -10,6 +10,8 @@ module Leptris
       autoload :Recorder, "leptris/xml/sax/recorder"
       autoload :DomDispatch, "leptris/xml/sax/dom_dispatch"
       autoload :Records, "leptris/xml/sax/records"
+      autoload :InputNormalizer, "leptris/xml/sax/input_normalizer"
+      autoload :Dispatch, "leptris/xml/sax/dispatch"
     end
   end
 end

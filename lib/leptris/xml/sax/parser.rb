@@ -40,6 +40,13 @@ class Leptris::XML::SAX::Parser
     @handler_struct = nil
     @dispatched_kinds = nil
     @native_kinds_mask = nil
+    @dispatch = nil
+  end
+
+  # The event-side wrapper the engine callbacks target: restores
+  # escaped names and folds ATTLIST defaults (issue #801).
+  def dispatch
+    @dispatch ||= Leptris::XML::SAX::Dispatch.new(@document)
   end
 
   # The handler struct (eleven FFI::Function callbacks + the C
@@ -72,22 +79,30 @@ class Leptris::XML::SAX::Parser
         @document, dispatched_kinds, string)
       return self
     end
-    if native_fast?
-      rc = Leptris::XML::Native.sax_parse(
-        @document, native_kinds_mask, string)
-      if rc != 0
-        raise Leptris::XML::ParseError,
-          "leptris_sax_parse failed (rc=#{rc})"
+    transform, encode_names =
+      Leptris::XML::SAX::InputNormalizer.transform_plan(string)
+    unless transform
+      if native_fast?
+        rc = Leptris::XML::Native.sax_parse(
+          dispatch, native_kinds_mask, string)
+        if rc != 0
+          raise Leptris::XML::ParseError,
+            "leptris_sax_parse failed (rc=#{rc})"
+        end
+      else
+        handler_struct = self.handler_struct
+        rc = Leptris::XML::FFI.leptris_sax_parse(
+          string, string.bytesize, handler_struct.pointer, nil)
+        if rc != 0
+          raise Leptris::XML::ParseError,
+            "leptris_sax_parse failed (rc=#{rc})"
+        end
       end
-    else
-      handler_struct = self.handler_struct
-      rc = Leptris::XML::FFI.leptris_sax_parse(
-        string, string.bytesize, handler_struct.pointer, nil)
-      if rc != 0
-        raise Leptris::XML::ParseError,
-          "leptris_sax_parse failed (rc=#{rc})"
-      end
+      return self
     end
+    normalizer = Leptris::XML::SAX::InputNormalizer.new(
+      encode_names: encode_names)
+    run_normalized_string(string, normalizer)
     self
   end
 
@@ -96,58 +111,12 @@ class Leptris::XML::SAX::Parser
       parse_memory(io.read)
       return self
     end
-    if native_fast?
-      parser = Leptris::XML::Native.sax_parser_create(
-        @document, native_kinds_mask)
-      if parser.nil?
-        raise Leptris::XML::Error, "leptris_sax_parser_create failed"
-      end
-      begin
-        Leptris::XML::Native.sax_parser_set_skip_flags(
-          parser, @skip_flags || 0)
-        while (chunk = io.read(CHUNK_SIZE))
-          rc = Leptris::XML::Native.sax_parser_feed(parser, chunk, false)
-          if rc != 0
-            raise Leptris::XML::ParseError,
-              "leptris_sax_parser_feed failed (rc=#{rc})"
-          end
-        end
-        rc = Leptris::XML::Native.sax_parser_feed(parser, "", true)
-        if rc != 0
-          raise Leptris::XML::ParseError,
-            "leptris_sax_parser_feed (final) failed (rc=#{rc})"
-        end
-      ensure
-        Leptris::XML::Native.sax_parser_free(parser)
-      end
-      return self
-    end
-    handler_struct = self.handler_struct
-    parser_ptr = Leptris::XML::FFI.leptris_sax_parser_create(
-      handler_struct.pointer, nil)
-    if parser_ptr.null?
-      raise Leptris::XML::Error, "leptris_sax_parser_create failed"
-    end
-    if @skip_flags
-      Leptris::XML::FFI.leptris_sax_parser_set_skip_flags(
-        parser_ptr, @skip_flags)
-    end
-    begin
-      while (chunk = io.read(CHUNK_SIZE))
-        rc = Leptris::XML::FFI.leptris_sax_parser_feed(
-          parser_ptr, chunk, chunk.bytesize, 0)
-        if rc != 0
-          raise Leptris::XML::ParseError, "leptris_sax_parser_feed failed (rc=#{rc})"
-        end
-      end
-      # Final flush
-      rc = Leptris::XML::FFI.leptris_sax_parser_feed(parser_ptr, "", 0, 1)
-      if rc != 0
-        raise Leptris::XML::ParseError, "leptris_sax_parser_feed (final) failed (rc=#{rc})"
-      end
-    ensure
-      Leptris::XML::FFI.leptris_sax_parser_free(parser_ptr)
-    end
+    # The streaming feed always passes through the pre-pass: unlike
+    # the string lane there is no whole input to inspect up front for
+    # a non-ASCII name start, a CR, an attribute-value whitespace or
+    # a DOCTYPE subset, and a chunk boundary can split any of them.
+    normalizer = Leptris::XML::SAX::InputNormalizer.new(encode_names: true)
+    run_normalized_io(io, normalizer)
     self
   end
 
@@ -168,6 +137,146 @@ class Leptris::XML::SAX::Parser
   end
 
   private
+
+  def run_normalized_string(string, normalizer)
+    dispatcher = dispatch
+    dispatcher.normalizer = normalizer
+    begin
+      unless native_fast?
+        run_normalized_ffi_chunks([string], normalizer)
+        return
+      end
+      parser = Leptris::XML::Native.sax_parser_create(
+        dispatcher, native_kinds_mask)
+      if parser.nil?
+        raise Leptris::XML::Error, "leptris_sax_parser_create failed"
+      end
+      begin
+        Leptris::XML::Native.sax_parser_set_skip_flags(
+          parser, @skip_flags || 0)
+        out = normalizer.feed(string)
+        unless out.empty?
+          rc = Leptris::XML::Native.sax_parser_feed(parser, out, false)
+          if rc != 0
+            raise Leptris::XML::ParseError,
+              "leptris_sax_parser_feed failed (rc=#{rc})"
+          end
+        end
+        tail = normalizer.finish
+        rc = Leptris::XML::Native.sax_parser_feed(parser, tail, true)
+        if rc != 0
+          raise Leptris::XML::ParseError,
+            "leptris_sax_parser_feed (final) failed (rc=#{rc})"
+        end
+      ensure
+        Leptris::XML::Native.sax_parser_free(parser)
+      end
+    ensure
+      dispatcher.normalizer = nil
+    end
+  end
+
+  def run_normalized_io(io, normalizer)
+    dispatcher = dispatch
+    dispatcher.normalizer = normalizer
+    begin
+      if native_fast?
+        parser = Leptris::XML::Native.sax_parser_create(
+          dispatcher, native_kinds_mask)
+        if parser.nil?
+          raise Leptris::XML::Error, "leptris_sax_parser_create failed"
+        end
+        begin
+          Leptris::XML::Native.sax_parser_set_skip_flags(
+            parser, @skip_flags || 0)
+          while (chunk = io.read(CHUNK_SIZE))
+            out = normalizer.feed(chunk)
+            next if out.empty?
+            rc = Leptris::XML::Native.sax_parser_feed(parser, out, false)
+            if rc != 0
+              raise Leptris::XML::ParseError,
+                "leptris_sax_parser_feed failed (rc=#{rc})"
+            end
+          end
+          tail = normalizer.finish
+          rc = Leptris::XML::Native.sax_parser_feed(parser, tail, true)
+          if rc != 0
+            raise Leptris::XML::ParseError,
+              "leptris_sax_parser_feed (final) failed (rc=#{rc})"
+          end
+        ensure
+          Leptris::XML::Native.sax_parser_free(parser)
+        end
+      else
+        parser_ptr = Leptris::XML::FFI.leptris_sax_parser_create(
+          handler_struct.pointer, nil)
+        if parser_ptr.null?
+          raise Leptris::XML::Error, "leptris_sax_parser_create failed"
+        end
+        if @skip_flags
+          Leptris::XML::FFI.leptris_sax_parser_set_skip_flags(
+            parser_ptr, @skip_flags)
+        end
+        begin
+          while (chunk = io.read(CHUNK_SIZE))
+            out = normalizer.feed(chunk)
+            next if out.empty?
+            rc = Leptris::XML::FFI.leptris_sax_parser_feed(
+              parser_ptr, out, out.bytesize, 0)
+            if rc != 0
+              raise Leptris::XML::ParseError,
+                "leptris_sax_parser_feed failed (rc=#{rc})"
+            end
+          end
+          tail = normalizer.finish
+          rc = Leptris::XML::FFI.leptris_sax_parser_feed(
+            parser_ptr, tail, tail.bytesize, 1)
+          if rc != 0
+            raise Leptris::XML::ParseError,
+              "leptris_sax_parser_feed (final) failed (rc=#{rc})"
+          end
+        ensure
+          Leptris::XML::FFI.leptris_sax_parser_free(parser_ptr)
+        end
+      end
+    ensure
+      dispatcher.normalizer = nil
+    end
+  end
+
+  # FFI feed for the string lane's normalized path.
+  def run_normalized_ffi_chunks(chunks, normalizer)
+    parser_ptr = Leptris::XML::FFI.leptris_sax_parser_create(
+      handler_struct.pointer, nil)
+    if parser_ptr.null?
+      raise Leptris::XML::Error, "leptris_sax_parser_create failed"
+    end
+    if @skip_flags
+      Leptris::XML::FFI.leptris_sax_parser_set_skip_flags(
+        parser_ptr, @skip_flags)
+    end
+    begin
+      chunks.each do |chunk|
+        out = normalizer.feed(chunk)
+        next if out.empty?
+        rc = Leptris::XML::FFI.leptris_sax_parser_feed(
+          parser_ptr, out, out.bytesize, 0)
+        if rc != 0
+          raise Leptris::XML::ParseError,
+            "leptris_sax_parser_feed failed (rc=#{rc})"
+        end
+      end
+      tail = normalizer.finish
+      rc = Leptris::XML::FFI.leptris_sax_parser_feed(
+        parser_ptr, tail, tail.bytesize, 1)
+      if rc != 0
+        raise Leptris::XML::ParseError,
+          "leptris_sax_parser_feed (final) failed (rc=#{rc})"
+      end
+    ensure
+      Leptris::XML::FFI.leptris_sax_parser_free(parser_ptr)
+    end
+  end
 
   # Computing the kind map walks eleven Method objects (~4us) and,
   # unless the handler instance carries singleton methods, depends
@@ -259,7 +368,7 @@ class Leptris::XML::SAX::Parser
   # a 1.9 MB stream).
   def build_handler_struct
     s = Leptris::XML::FFI::SAXHandler.new
-    handler = @document  # capture in closures
+    handler = dispatch # capture in closures
 
     if overridden?(:start_document)
       s[:start_document] = callback(:void, [:pointer]) do |_|

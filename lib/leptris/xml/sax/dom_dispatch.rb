@@ -121,7 +121,10 @@ module Leptris::XML::SAX::DomDispatch
   # difference), the raw qname-ordered list reproduces the exact
   # interleave.
   def declared_pairs(element)
-    Leptris::XML::FFI.fetch_attributes_raw(element.c_ptr)
+    Leptris::XML::FFI.fetch_attributes_raw(element.c_ptr).map do |name, value|
+      [name,
+       Leptris::XML::SAX::InputNormalizer.normalize_attr_value(value)]
+    end
   end
 
   # [name, value] pairs in source order, read straight from the
