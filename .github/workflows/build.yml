@@ -56,14 +56,10 @@ jobs:
           # Ruby 3.3 is unavailable on the windows-arm runner
           - os: windows-11-arm
             ruby-version: '3.3'
-          # Plain `4.1` on Windows waits for the RubyInstaller ucrt
-          # build (setup-ruby's default Windows engine, #762). Ruby 4.1
-          # IS available on Windows as the MSVC build — setup-ruby
-          # `mswin-4.1` (v1.351.0) — included below.
-          - os: windows-latest
-            ruby-version: '4.1'
-          - os: windows-11-arm
-            ruby-version: '4.1'
+          # Plain `4.1` on Windows is RubyInstaller's ucrt build since
+          # 4.1.0-1 (setup-ruby v1.350.0 resolves 4.1 to
+          # ruby 4.1.0 [x64-mingw-ucrt]); the MSVC build stays as the
+          # separate `mswin-4.1` legs below (#764).
         include:
           # `experimental` is an original matrix key: an include object
           # that omits it yields an empty `matrix.experimental`, and
