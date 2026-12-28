@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "open3"
+
 # leptris-ruby#572: the engine's capability descriptor
 # (leptris_capabilities, libleptris 1.9.392+) bridged through FFI.
 # The contract (leptris/leptris#1905): bits append, never reorder;
@@ -40,5 +42,26 @@ RSpec.describe Leptris::XML, '.capabilities' do
 
   it 'is stable across calls' do
     expect(described_class.capabilities).to eq(caps)
+  end
+
+  # leptris-ruby#799: installs without the compiled native bundle
+  # for their Ruby minor (or LEPTRIS_NO_NATIVE=1, which forces the
+  # lane in tests) have no Leptris::XML::Native shim to bridge the
+  # struct-returning leptris_capabilities call. The descriptor is
+  # unknown there: answer nil instead of raising NameError.
+  it 'returns nil on the FFI-only lane instead of raising NameError' do
+    require "open3"
+    lib = File.expand_path("../../lib", __dir__)
+    probe = <<~RUBY
+      require "leptris"
+      abort "native lane loaded" if defined?(Leptris::XML::Native)
+      p Leptris::XML.capabilities
+    RUBY
+    env = { "LEPTRIS_NO_NATIVE" => "1" }
+    env["LEPTRIS_LIB_PATH"] = ENV["LEPTRIS_LIB_PATH"] if ENV["LEPTRIS_LIB_PATH"]
+    out, err, status = Open3.capture3(env, RbConfig.ruby, "-I", lib,
+                                      "-e", probe)
+    expect(status).to be_success, err
+    expect(out.strip).to eq("nil")
   end
 end

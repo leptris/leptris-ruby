@@ -65,25 +65,34 @@ module Leptris
     # The memo lives in ractor_cache: a cold worker Ractor may not
     # write the module ivar (Ractor::IsolationError), and the frozen
     # hash is trivially cheap to rebuild per Ractor.
+    #
+    # Returns nil on the FFI-only lane (no compiled native bundle
+    # for this Ruby minor, or LEPTRIS_NO_NATIVE=1): the engine's
+    # struct-returning leptris_capabilities call is bridged only by
+    # the native shim (libffi's small-struct value return proved
+    # ABI-unreliable, #572), so without the shim the descriptor is
+    # unknown. Consumers treat nil as "unknown" and fall back to
+    # their own version gates (leptris-ruby#799).
     def self.capabilities
       cache = ractor_cache(:capabilities)
-      cache[:value] ||=
-        begin
-          raw =
-            begin
-              Native.capabilities
-            rescue NameError
-              # the native layer loads with `require "leptris"`;
-              # a direct `require "leptris/xml"` has not loaded it
-              # yet — the explicit entry is the parallel-API door.
-              require "leptris"
-              Native.capabilities
-            end
-          {
-            caps: raw[:caps],
-            descriptor_version: raw[:descriptor_version]
-          }.freeze
-        end
+      return cache[:value] if cache.key?(:value)
+
+      unless defined?(Leptris::XML::Native)
+        # the native layer loads with `require "leptris"`;
+        # a direct `require "leptris/xml"` has not loaded it
+        # yet — the explicit entry is the parallel-API door.
+        require "leptris"
+      end
+      unless defined?(Leptris::XML::Native)
+        cache[:value] = nil
+        return nil
+      end
+
+      raw = Native.capabilities
+      cache[:value] = {
+        caps: raw[:caps],
+        descriptor_version: raw[:descriptor_version]
+      }.freeze
     end
 
     def self.parse(xml_or_io, options: nil, readonly: false,
