@@ -1,5 +1,27 @@
 ## [Unreleased]
 
+### Changed
+
+- **Engine 1.10.21 adopted (libleptris 1.10.21).** The vendored
+  libleptris moves from 1.10.19 to 1.10.21 and carries three sets of
+  fixes:
+  - native C14N grows its output buffers instead of a 4 KB stack
+    scratch: element/attribute/namespace names of any length now
+    canonicalize byte-exactly (the 4095-byte truncation and the SIGBUS
+    on long names are gone, leptris/leptris#2501, #2503);
+  - C14N 1.1 no longer emits a superfluous `xmlns=""` for an explicit
+    empty default namespace declaration when the in-scope default is
+    already empty or absent (`<r xmlns=""><a/></r>` -> `<r><a/></a></r>`;
+    a nested undeclaration under a non-empty default is kept,
+    leptris/leptris#2498, #2504);
+  - SAX applies XML 1.0 §2.11 line-end normalization and §3.3.3
+    attribute-value normalization on both the one-shot and chunked
+    transports, classifies bytes >= 0x80 as XML NameStartChar/NameChar
+    on the streaming feed (non-ASCII element names), accepts internal
+    DTD subsets in DOCTYPE (ATTLIST/ENTITY declarations parse; default
+    attributes are not materialized) and skips a leading UTF-8 BOM
+    (leptris/leptris-ruby#801, leptris/leptris#2505).
+
 ### Supported runtimes
 
 - **Ruby 4.1.0 GA is verified (#762).** The full suite is green on
