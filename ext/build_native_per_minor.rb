@@ -2,8 +2,8 @@
 
 # Builds the native read layer bundle for the CURRENT Ruby and
 # installs it under its minor-versioned name
-# (lib/leptris/xml/native_<major>_<minor>.bundle on darwin, .so on
-# Linux).
+# (lib/leptris/xml/leptris_native_<major>_<minor>.bundle on darwin,
+# .so on Linux).
 #
 # ruby#476: the ext's compiled-in RString layout changed in Ruby
 # 3.2 — a bundle built by a newer minor reads garbage pointers and
@@ -17,8 +17,12 @@
 #
 # The name is DOT-FREE: MRI derives a C extension's init symbol
 # from the require feature's basename cut at the first dot, so
-# native_3_1.bundle resolves Init_native_3_1 (exported by
-# native.c).
+# leptris_native_3_1.bundle resolves Init_leptris_native_3_1
+# (exported by native.c). The GEM-NAME prefix makes that symbol
+# unique across the tris gems (#793): the old native_3_1 name
+# resolved Init_native_3_1, which yeptris's and teptris's bundles
+# export too, and dln.c's RTLD_GLOBAL dlopen let the first-loaded
+# gem's init answer our require on glibc.
 
 require "rbconfig"
 require "fileutils"
@@ -73,18 +77,18 @@ Dir.chdir(ext_dir) do
 
   # Functional gate: dlopen the built bundle and resolve the
   # MINOR-SUFFIXED init symbol — only a real lookup proves
-  # require "leptris/xml/native_<minor>" will resolve.
+  # require "leptris/xml/leptris_native_<minor>" will resolve.
   begin
     require "fiddle"
-    Fiddle.dlopen(File.expand_path(built))["Init_native_#{minor_us}"]
+    Fiddle.dlopen(File.expand_path(built))["Init_leptris_native_#{minor_us}"]
   rescue LoadError => e
     warn "fiddle unavailable under #{RUBY_VERSION} (#{e.message}) — skipping"
   rescue Fiddle::DLError => e
-    abort "#{built} does not export Init_native_#{minor_us} — refusing to " \
+    abort "#{built} does not export Init_leptris_native_#{minor_us} — refusing to " \
           "install a bundle that would fail at require (#{e.message})"
   end
 
-  dest = File.join(root, "lib", "leptris", "xml", "native_#{minor_us}#{ext}")
+  dest = File.join(root, "lib", "leptris", "xml", "leptris_native_#{minor_us}#{ext}")
   FileUtils.cp(built, dest)
   puts "Installed native layer for Ruby #{minor} -> #{dest}"
 end

@@ -49,7 +49,8 @@ jobs:
           - os: windows-latest
             ruby-version: '4.0'
           # Ruby 4.1 (4.1.0 GA, leptris-ruby#762): the platform gems
-          # ship native_4_1, so the published-gem guard installs on 4.1
+          # ship leptris_native_4_1, so the published-gem guard installs
+          # on 4.1
           # too. The install builds ffi from source there until ffi
           # publishes 4.1 platform gems (1.17.4 caps < 4.1.dev).
           # No Windows 4.1 row — the Windows platform gems carry no

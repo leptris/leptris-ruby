@@ -136,7 +136,7 @@ if RUBY_PLATFORM =~ /darwin/
   # symbol as expected from the MAIN EXECUTABLE ("main-executable"),
   # and interpreters that don't re-export every ruby symbol from
   # their binary abort at first call ("dyld missing symbol called",
-  # hit at Init_native's first import). -flat_namespace is the
+  # hit at the init entry's first import). -flat_namespace is the
   # classic C-extension pattern: dynamic_lookup symbols search all
   # loaded images at call time and resolve from libruby.
   flat = " -Wl,-flat_namespace"
@@ -154,10 +154,10 @@ end
 if Gem.win_platform? && RUBY_PLATFORM !~ /mswin/
   # Windows names the artifact per Ruby minor, DOT-FREE (#227
   # fix): MRI derives the init symbol from the basename cut at
-  # the first dot, so native_3_4.so needs Init_native_3_4
-  # exported. GNU ld auto-exports only when no explicit export
-  # is present — pin the export table with a .def file so the
-  # wrapper init names are certain to be exported.
+  # the first dot, so leptris_native_3_4.so needs
+  # Init_leptris_native_3_4 exported. GNU ld auto-exports only when
+  # no explicit export is present — pin the export table with a
+  # .def file so the wrapper init names are certain to be exported.
   #
   # The mingw toolchains only: MSVC's link.exe takes a module
   # definition file through /DEF:, which mkmf already passes
@@ -165,25 +165,35 @@ if Gem.win_platform? && RUBY_PLATFORM !~ /mswin/
   # .def path in DLDFLAGS would be read as an input object there.
   # On mswin the wrapper init names are exported by native.c's
   # __declspec(dllexport).
+  #
+  # The per-minor names are GEM-NAMESPACED (#793): the previous
+  # Init_native_<minor> spelling was exported by yeptris's and
+  # teptris's bundles too, and dln.c's RTLD_GLOBAL dlopen let the
+  # first-loaded gem's symbol win on glibc.
   def_path = File.expand_path("native_exports.def", __dir__)
   File.write(def_path, <<~DEF)
     EXPORTS
     Init_native
-    Init_native_3_3
-    Init_native_3_4
-    Init_native_4_0
-    Init_native_4_1
+    Init_leptris_native_3_3
+    Init_leptris_native_3_4
+    Init_leptris_native_4_0
+    Init_leptris_native_4_1
   DEF
   win_def = " #{def_path.tr('/', '\\\\')}"
   $DLDFLAGS << win_def unless $DLDFLAGS.include?("native_exports.def")
 end
 # Name the artifact per Ruby minor EVERYWHERE (#476): the loader
-# requires native_<minor> and deliberately has NO unversioned
-# fallback (loading a bundle built by another minor is the 3.1
-# wrong-ABI segfault class), so a source install must produce the
-# per-minor name itself. mkmf derives Init_native_<minor> from the
-# same basename — exported by native.c and pinned in the Windows
-# .def above.
+# requires leptris_native_<minor> and deliberately has NO
+# unversioned fallback (loading a bundle built by another minor is
+# the 3.1 wrong-ABI segfault class), so a source install must
+# produce the per-minor name itself. mkmf derives
+# Init_leptris_native_<minor> from the same basename — exported by
+# native.c and pinned in the Windows .def above. The GEM-NAME
+# prefix makes the init symbol unique across the tris gems: the
+# old native_<minor> target resolved Init_native_<minor>, which
+# yeptris's and teptris's bundles export as well, and Ruby's
+# RTLD_GLOBAL dlopen let the first-loaded gem's init answer our
+# require on glibc (#793).
 minor_us = RUBY_VERSION[/\A\d+\.\d+/].tr(".", "_")
 # ruby#582: hide every internal symbol; only the Init_* entry
 # points opt back in (visibility("default")). Linux's flat symbol
@@ -191,4 +201,4 @@ minor_us = RUBY_VERSION[/\A\d+\.\d+/].tr(".", "_")
 unless RUBY_PLATFORM =~ /mswin|mingw/
   append_cflags("-fvisibility=hidden")
 end
-create_makefile("leptris/xml/native_#{minor_us}")
+create_makefile("leptris/xml/leptris_native_#{minor_us}")

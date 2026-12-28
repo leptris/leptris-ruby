@@ -352,8 +352,9 @@ task :compile do
     # #207: a PE DLL cannot leave Ruby imports unresolved — it
     # binds the build Ruby's x64-ucrt-rubyNNN.dll. The Windows
     # gems therefore ship one DLL per supported Ruby minor
-    # (native-<minor>.so), and native_layer picks by RUBY_VERSION
-    # (#227). Local compile builds just the current minor's DLL;
+    # (leptris_native_<minor>.so), and native_layer picks by
+    # RUBY_VERSION (#227). Local compile builds just the current
+    # minor's DLL;
     # the release workflow runs the build script under 3.3/3.4/
     # 4.0 to produce the full set.
     sh "#{RbConfig.ruby} ext/build_windows_native.rb"
@@ -411,14 +412,16 @@ task :compile do
       cp(bundle, "#{dest}.new")
       mv("#{dest}.new", dest)
       sign_darwin_binaries(dest)
-      # Per-minor twin (ruby#476): the loader prefers
-      # native_<minor>.{bundle,so}; dev builds run same-minor, so
-      # the copy is byte-identical and keeps `rake compile` +
-      # `rake spec` working without a full release matrix.
+      # Per-minor twin (ruby#476): the loader requires
+      # leptris_native_<minor>.{bundle,so} — GEM-NAMESPACED so its
+      # Init symbol cannot collide with yeptris's/teptris's under
+      # RTLD_GLOBAL (#793); dev builds run same-minor, so the copy
+      # is byte-identical and keeps `rake compile` + `rake spec`
+      # working without a full release matrix.
       unless Gem.win_platform?
         minor = RUBY_VERSION[/\A\d+\.\d+/].tr('.', '_')
         ext = RUBY_PLATFORM.include?('darwin') ? '.bundle' : '.so'
-        twin = "lib/leptris/xml/native_#{minor}#{ext}"
+        twin = "lib/leptris/xml/leptris_native_#{minor}#{ext}"
         cp(dest, "#{twin}.new")
         mv("#{twin}.new", twin)
         sign_darwin_binaries(twin)
@@ -517,7 +520,9 @@ namespace :audit do
     # twins included (#1739) — every platform: the 1.9.36x trains
     # packaged runner-absolute libruby loads in native_3_2/3_4
     # artifacts that audit:symbols/audit:artifacts never opened.
-    bundles = Dir.glob("lib/leptris/xml/native*.{bundle,so}")
+    # Both spellings: the unversioned rake-compile bundle and the
+    # gem-namespaced per-minor twins (#793).
+    bundles = Dir.glob("lib/leptris/xml/{native,leptris_native}*.{bundle,so}")
     bundles.each do |b|
       sh "#{RbConfig.ruby} ext/check_bundle_linkage.rb #{b}"
     end
@@ -684,10 +689,14 @@ platforms.each do |platform|
     # platform (the ext's compiled-in RString layout changed in
     # 3.2 — one CI-built bundle segfaults 3.1). DOT-FREE names —
     # MRI derives the init symbol from the basename cut at the
-    # first dot (native_3_3.so -> Init_native_3_3; the dotted form
-    # made Ruby look for "Init_native-3", which cannot exist).
-    spec.files += Dir.glob("lib/leptris/xml/native_*.so")
-    spec.files += Dir.glob("lib/leptris/xml/native_*.bundle")
+    # first dot (leptris_native_3_3.so -> Init_leptris_native_3_3;
+    # the dotted form made Ruby look for "Init_native-3", which
+    # cannot exist). GEM-NAMESPACED (#793): the old native_3_3 name
+    # resolved Init_native_3_3 — the symbol yeptris's and
+    # teptris's bundles export — and RTLD_GLOBAL let the
+    # first-loaded gem's init win on glibc.
+    spec.files += Dir.glob("lib/leptris/xml/leptris_native_*.so")
+    spec.files += Dir.glob("lib/leptris/xml/leptris_native_*.bundle")
     if !platform.include?("mingw")
       # The unversioned bundle rides for toolchains that only run
       # rake compile's single build (native_layer prefers the
