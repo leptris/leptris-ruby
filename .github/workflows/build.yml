@@ -85,6 +85,17 @@ jobs:
     # The symbol audit gates the suite: attached == exported on the
     # vendored library, so upstream surface drift fails here first.
     - run: bundle exec rake compile audit:symbols
+
+    # #793: the co-load regression spec needs a SIBLING tris gem
+    # installed — yeptris ships its own per-minor bundle, and the
+    # RTLD_GLOBAL Init collision only reproduces with one present.
+    # Best-effort: the spec skips with a clear message when the gem
+    # is absent (glibc is where the collision bites; dyld's two-level
+    # namespace and Windows' per-handle GetProcAddress are immune).
+    - name: Install a sibling tris gem for the co-load spec
+      if: runner.os == 'Linux'
+      run: gem install yeptris --no-document || true
+
     - run: bundle exec rspec
 
   test-musl:

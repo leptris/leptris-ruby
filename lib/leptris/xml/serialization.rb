@@ -100,6 +100,14 @@ module Leptris::XML::Serialization
   # +ffi_function+ is a bound _serialize_into function. The buffer
   # cycle lives at the FFI seam (FFI.serialize_into_string); this
   # module owns only options selection and construction.
+  # Native document serialization by address — one C dispatch, no
+  # FFI::Pointer mint for documents that never cross the FFI seam.
+  # Callers check NATIVE_FAST; the FFI lane stays in to_xml.
+  def self.document_xml(address, indent: 0, no_decl: false, encoding: nil)
+    Leptris::XML::Native.fast_document_xml(
+      address, indent.to_i, !no_decl, encoding)
+  end
+
   def self.to_xml(ffi_function, c_ptr, indent: 0, no_decl: false, encoding: nil)
     # TODO.perf/04+36: the whole sized-buffer cycle in the ext —
     # one C dispatch, no options marshaling, no Ruby buffer
@@ -110,8 +118,8 @@ module Leptris::XML::Serialization
       return Leptris::XML::Native.fast_element_xml(
         c_ptr.address, indent.to_i, decl, encoding) if
         function_name == :leptris_element_serialize_into
-      return Leptris::XML::Native.fast_document_xml(
-        c_ptr.address, indent.to_i, decl, encoding) if
+      return document_xml(
+        c_ptr.address, indent: indent, no_decl: no_decl, encoding: encoding) if
         function_name == :leptris_document_serialize_into
     end
     opts =

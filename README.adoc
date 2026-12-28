@@ -63,12 +63,16 @@ Then `bundle install`.
 === Supported Ruby versions
 
 MRI 3.1 through 4.1 — Ruby 4.1.0 GA is verified against the full suite
-(1357 examples, 0 failures, with the `native_4_1` read layer loaded) —
-plus TruffleRuby and JRuby on the FFI surface. Platform gems carry one
-native bundle per minor (`native_3_1` … `native_4_1`); the platform list,
-each platform's minor set and the glibc floors live in ONE file,
-`lib/leptris/supported.rb` (`SUPPORTED_MINORS` is a pinned alias of its
-default minor set).
+(1357 examples, 0 failures, with the `leptris_native_4_1` read layer
+loaded) — plus TruffleRuby and JRuby on the FFI surface. Platform gems
+carry one native bundle per minor (`leptris_native_3_1` …
+`leptris_native_4_1`); the platform list, each platform's minor set
+and the glibc floors live in ONE file, `lib/leptris/supported.rb`
+(`SUPPORTED_MINORS` is a pinned alias of its default minor set). The
+bundle name is gem-namespaced: MRI derives a C extension's init
+symbol from the file basename, and a name shared with another gem
+lets the first-loaded gem's init answer our require on glibc
+(`RTLD_GLOBAL`), silently disabling the native layer.
 
 Two Ruby 4.1 install notes: on Windows a 4.1 install compiles at install
 time (RubyInstaller publishes no 4.1 build yet; the 4.1.0 official

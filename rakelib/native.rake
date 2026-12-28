@@ -242,9 +242,10 @@ module LeptrisRelease
   # Init_native_<minor> and refuses a DLL importing another minor's ruby
   # DLL; the POSIX path runs the linkage gate (no libruby reference, an
   # allowlisted load-command set on darwin) and then resolves
-  # Init_native_<minor> by dlopen. Both write lib/leptris/xml/
-  # native_<maj>_<min>.<ext> — the artifact name the per-minor
-  # completeness gate and native_layer's require both expect.
+  # Init_leptris_native_<minor> by dlopen. Both write lib/leptris/xml/
+  # leptris_native_<maj>_<min>.<ext> — the gem-namespaced artifact name
+  # (#793) the per-minor completeness gate and native_layer's require
+  # both expect.
   def native_ext!
     # A no-mkmf engine (JRuby) cannot build the layer: `rake compile`
     # invokes this task, so without the guard the whole compile dies on
@@ -273,9 +274,9 @@ module LeptrisRelease
       run!(RbConfig.ruby, script)
     end
 
-    artifact = Dir.glob(File.join(root, "lib", "**", "native_#{minor_us}.*")).first
+    artifact = Dir.glob(File.join(root, "lib", "**", "leptris_native_#{minor_us}.*")).first
     if artifact.nil?
-      abort "native:ext: no native_#{minor_us} bundle was staged under lib/ " \
+      abort "native:ext: no leptris_native_#{minor_us} bundle was staged under lib/ " \
             "(ruby #{RUBY_VERSION}, #{RUBY_PLATFORM})"
     end
     puts "native:ext: staged #{artifact.sub("#{root}/", "")} (ruby #{RUBY_VERSION})"
@@ -299,14 +300,14 @@ module LeptrisRelease
   end
 
   # Every minor the SSOT declares for the platform must have its
-  # native_<maj>_<min>.<ext> staged: a missing minor is a silent FFI
+  # leptris_native_<maj>_<min>.<ext> staged: a missing minor is a silent FFI
   # degradation on that Ruby, never a ship (ruby#645). The shared
   # assemble/publish gates assert the same from the plan output; this is
   # the task-local refusal.
   def assert_minors_staged!(platform)
     missing = Leptris::Supported.minors_for(platform).reject do |minor|
       flat = minor.tr(".", "_")
-      !Dir.glob(File.join(root, "lib", "**", "native_#{flat}.*")).empty?
+      !Dir.glob(File.join(root, "lib", "**", "leptris_native_#{flat}.*")).empty?
     end
     return if missing.empty?
 
@@ -338,12 +339,15 @@ module LeptrisRelease
     # #207/#227 + ruby#476: per-Ruby-minor bundles on EVERY platform (the
     # ext's compiled-in RString layout changed in 3.2 — one CI-built
     # bundle segfaults 3.1). DOT-FREE names — MRI derives the init symbol
-    # from the basename cut at the first dot (native_3_3.so ->
-    # Init_native_3_3; the dotted form made Ruby look for "Init_native-3",
-    # which cannot exist).
-    spec.files += Dir.glob(File.join(root, "lib", "leptris", "xml", "native_*.so"))
+    # from the basename cut at the first dot (leptris_native_3_3.so ->
+    # Init_leptris_native_3_3; the dotted form made Ruby look for
+    # "Init_native-3", which cannot exist). GEM-NAMESPACED (#793): the
+    # old native_3_3 name resolved Init_native_3_3 — the symbol yeptris's
+    # and teptris's bundles export — and RTLD_GLOBAL let the first-loaded
+    # gem's init win on glibc.
+    spec.files += Dir.glob(File.join(root, "lib", "leptris", "xml", "leptris_native_*.so"))
                    .map { |p| p.sub("#{root}/", "") }
-    spec.files += Dir.glob(File.join(root, "lib", "leptris", "xml", "native_*.bundle"))
+    spec.files += Dir.glob(File.join(root, "lib", "leptris", "xml", "leptris_native_*.bundle"))
                    .map { |p| p.sub("#{root}/", "") }
     spec.files = spec.files.uniq
     spec.extensions = []
@@ -371,7 +375,7 @@ module LeptrisRelease
       spec.files = spec.files.reject do |f|
         f =~ %r{\Alib/libleptris\.} ||
           f =~ %r{\Alib/(?:lib)?utf8proc\.} ||
-          f =~ %r{\Alib/leptris/xml/native_\d+_\d+\.} ||
+          f =~ %r{\Alib/leptris/xml/(?:leptris_)?native_\d+_\d+\.} ||
           f =~ %r{\Alib/leptris/vendor/}
       end
     end

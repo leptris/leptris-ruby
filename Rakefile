@@ -384,7 +384,9 @@ namespace :audit do
     # twins included (#1739) — every platform: the 1.9.36x trains
     # packaged runner-absolute libruby loads in native_3_2/3_4
     # artifacts that audit:symbols/audit:artifacts never opened.
-    bundles = Dir.glob("lib/leptris/xml/native*.{bundle,so}")
+    # Both spellings: the unversioned rake-compile bundle and the
+    # gem-namespaced per-minor twins (#793).
+    bundles = Dir.glob("lib/leptris/xml/{native,leptris_native}*.{bundle,so}")
     bundles.each do |b|
       sh "#{RbConfig.ruby} ext/check_bundle_linkage.rb #{b}"
     end

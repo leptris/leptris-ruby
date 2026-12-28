@@ -36,7 +36,7 @@ jobs:
           mkdir -p .native-abi-smoke
           bundle exec rake gem:native:x86_64-linux-gnu
           bundle exec ruby spec/support/native_abi_smoke.rb pkg/leptris-*-x86_64-linux-gnu.gem | tee .native-abi-smoke/runtime-3_4.json
-          cp lib/leptris/xml/native_3_4.so .native-abi-smoke/native_3_4.so
+          cp lib/leptris/xml/leptris_native_3_4.so .native-abi-smoke/leptris_native_3_4.so
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '4.0'
@@ -47,7 +47,7 @@ jobs:
           ruby -rfileutils -e 'FileUtils.rm_rf("pkg")'
           bundle exec rake gem:native:x86_64-linux-gnu
           bundle exec ruby spec/support/native_abi_smoke.rb pkg/leptris-*-x86_64-linux-gnu.gem | tee .native-abi-smoke/runtime-4_0.json
-          cp lib/leptris/xml/native_4_0.so .native-abi-smoke/native_4_0.so
+          cp lib/leptris/xml/leptris_native_4_0.so .native-abi-smoke/leptris_native_4_0.so
       - name: Prepare the lockfile for the Ruby 4.1 leg
         # ffi's platform gems cap required_ruby_version at < 4.1.dev; the
         # 4.1 leg resolves the ruby-platform ffi gem (BUNDLE_FORCE_RUBY_PLATFORM),
@@ -65,7 +65,7 @@ jobs:
           # ffi's platform gems cap required_ruby_version at < 4.1.dev;
           # the ruby-platform ffi gem has no upper cap and builds from
           # source under 4.1 (verified on 4.1.0 GA: the full suite is
-          # green with native_4_1 loaded, #762).
+          # green with leptris_native_4_1 loaded, #762).
           BUNDLE_FORCE_RUBY_PLATFORM: true
         with:
           ruby-version: '4.1'
@@ -76,7 +76,7 @@ jobs:
           ruby -rfileutils -e 'FileUtils.rm_rf("pkg")'
           bundle exec rake gem:native:x86_64-linux-gnu
           bundle exec ruby spec/support/native_abi_smoke.rb pkg/leptris-*-x86_64-linux-gnu.gem | tee .native-abi-smoke/runtime-4_1.json
-          cp lib/leptris/xml/native_4_1.so .native-abi-smoke/native_4_1.so
+          cp lib/leptris/xml/leptris_native_4_1.so .native-abi-smoke/leptris_native_4_1.so
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.3'
@@ -86,13 +86,13 @@ jobs:
           # Keep the previous minor's native.o: this is the release's final packaging step.
           ruby -rfileutils -e 'FileUtils.rm_rf("pkg")'
           bundle exec rake gem:native:x86_64-linux-gnu
-          if cmp -s lib/leptris/xml/native_3_3.so .native-abi-smoke/native_4_1.so; then
+          if cmp -s lib/leptris/xml/leptris_native_3_3.so .native-abi-smoke/leptris_native_4_1.so; then
             echo 'Ruby 3.3 packaging reused the Ruby 4.1 native bundle'
             exit 1
           fi
-          cmp .native-abi-smoke/native_3_4.so lib/leptris/xml/native_3_4.so
-          cmp .native-abi-smoke/native_4_0.so lib/leptris/xml/native_4_0.so
-          cmp .native-abi-smoke/native_4_1.so lib/leptris/xml/native_4_1.so
+          cmp .native-abi-smoke/leptris_native_3_4.so lib/leptris/xml/leptris_native_3_4.so
+          cmp .native-abi-smoke/leptris_native_4_0.so lib/leptris/xml/leptris_native_4_0.so
+          cmp .native-abi-smoke/leptris_native_4_1.so lib/leptris/xml/leptris_native_4_1.so
           bundle exec ruby spec/support/native_abi_smoke.rb pkg/leptris-*-x86_64-linux-gnu.gem | tee .native-abi-smoke/runtime-3_3.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -102,5 +102,5 @@ jobs:
           path: |
             pkg/*.gem
             .native-abi-smoke/*.json
-            .native-abi-smoke/native_*.so
-            lib/leptris/xml/native_3_3.so
+            .native-abi-smoke/leptris_native_*.so
+            lib/leptris/xml/leptris_native_3_3.so

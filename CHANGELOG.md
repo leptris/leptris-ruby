@@ -64,14 +64,15 @@
 ### Supported runtimes
 
 - **Ruby 4.1.0 GA is verified (#762).** The full suite is green on
-  4.1.0 — 1357 examples, 0 failures, the `native_4_1` read layer
-  loaded, the Ruby ≥ 4.0 Ractor stress spec included. The
+  4.1.0 — 1357 examples, 0 failures, the `leptris_native_4_1` read
+  layer loaded, the Ruby ≥ 4.0 Ractor stress spec included. The
   published-gem smoke (`gem-smoke.yml`) gains Ruby 4.1 legs (ubuntu
-  x64 + arm64, macOS) so the shipped `native_4_1` bundle is exercised
-  from rubygems, not only by the build matrix, and the Windows test
-  matrix gains `mswin-4.1` legs (Ruby 4.1 on Windows is the MSVC
-  build). README states the supported set (MRI 3.1–4.1) and the two
-  4.1 install notes. Still upstream-gated: the Windows 4.1 platform
+  x64 + arm64, macOS) so the shipped `leptris_native_4_1` bundle is
+  exercised from rubygems, not only by the build matrix, and the
+  Windows test matrix gains `mswin-4.1` legs (Ruby 4.1 on Windows is
+  the MSVC build). README states the supported set (MRI 3.1–4.1) and
+  the two 4.1 install notes. Still upstream-gated: the Windows 4.1
+  platform
   gem (RubyInstaller publishes no 4.1 ucrt build; 4.1.0's official
   Windows binaries are mswin, a different ABI from the mingw-ucrt
   platform gems), stable `ruby:4.1-*` docker tags (docker-library
@@ -79,6 +80,36 @@
   `< 4.1.dev`, so a 4.1 install builds ffi from source).
 
 ### Fixed
+
+- **The native layer loads when a sibling tris gem is required first
+  (leptris-ruby#793).** The per-minor bundle was
+  `lib/leptris/xml/native_<major>_<minor>.<dlext>` -> `Init_native_<minor>`,
+  the SAME symbol yeptris's (`lib/yeptris/native_<minor>.so`) and
+  teptris's (`lib/teptris/native_<minor>.so`) bundles export, and MRI
+  opens every extension `dlopen(file, RTLD_LAZY|RTLD_GLOBAL)` (ruby 3.4
+  dln.c:388). On glibc the first-loaded gem's global symbol answered
+  `dlsym` for every later gem, so `require "yeptris"` followed by
+  `require "leptris"` made leptris's bundle require return true while
+  running yeptris's init again: `Leptris::XML::NativeNode` stayed
+  undefined, the native read layer never loaded, and nothing reported
+  it (serialbench 2026-12-27 ruby lanes: 0.08–0.26× on ubuntu/windows
+  against 0.9–1.1× on macOS; reproduced on the ubuntu-24.04 runner,
+  run 52128663841, and a linux/arm64 container). dyld's two-level
+  namespace and Windows' per-handle `GetProcAddress` are immune, which
+  is why only the glibc legs regressed. The bundle is now
+  GEM-NAMESPACED — `lib/leptris/xml/leptris_native_<major>_<minor>.<dlext>`
+  -> `Init_leptris_native_<major>_<minor>` — a symbol no sibling gem
+  defines. The rename reaches the C entry points, `extconf`'s mkmf
+  target and Windows export `.def`, both build scripts, the loader,
+  `rake compile`'s per-minor twin, the platform-gem file globs, the
+  linkage audit, and every CI path/gate that names the artifact. The
+  plain exported `Init_native` stays for the unversioned
+  `rake compile` artifact. New gates: `spec/native_co_load_spec.rb`
+  runs the sibling-first order in a fresh bundler-free process and
+  asserts the native layer activated (skips without an installed
+  sibling gem — the Linux rspec lane installs `yeptris`), and
+  `scripts/gem_smoke.rb` now fails when a platform gem SHIPS this
+  Ruby's bundle without ACTIVATING it, plus the same co-load lane.
 
 - **Cross-document attach re-homes the caller's node and stops pinning
   the source document (leptris-ruby#784).** Three defects in one

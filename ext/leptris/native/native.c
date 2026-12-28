@@ -1912,7 +1912,7 @@ static VALUE c_b_element = Qundef, c_b_text, c_b_comment, c_b_cdata,
 static VALUE c_iteration_scope;
 static ID id_ptr_new;
 
-/* Binding classes resolve LAZILY: Init_native can run before the
+/* Binding classes resolve LAZILY: the init entry can run before the
  * binding's autoload entries load (require "leptris" flow) —
  * rb_path2class at Init time raises for undefined constants. */
 static void resolve_binding_classes(void)
@@ -2206,6 +2206,45 @@ static VALUE materialize_xp_entry(VALUE document, VALUE cache,
     default: /* other: rare — signal Ruby fallback for this entry */
         return m_native_sentinel;
     }
+}
+
+/* ---- xpath result ownership (leptris/leptris#2497) --------------
+ * A lazy NodeSet keeps its LeptrisXPathResult alive until GC. The FFI
+ * surface does that with FFI::AutoPointer, which mints the pointer
+ * object, a Releaser and the finalizer bookkeeping — five objects and a
+ * measured ~690 ns per xpath call, the largest single share of the
+ * small-document per-query fixed cost. Here the TypedData's data IS the
+ * result pointer: one RVALUE, freed in dfree through the dlsym'd
+ * leptris_xpath_result_free, no Ruby-level finalizer and no deferred
+ * finalization pass. The Ruby side keeps the raw pointer for its FFI
+ * reads and holds this handle purely for ownership. */
+static void rh_free(void *p)
+{
+    if (p && f_xp_free)
+        f_xp_free(p);
+}
+
+static size_t rh_size(const void *p) { (void)p; return 0; }
+
+static const rb_data_type_t rh_type = {
+    "Leptris/XML/XPathResult",
+    { 0, rh_free, rh_size, },
+    0, 0, RUBY_TYPED_FREE_IMMEDIATELY
+};
+
+static VALUE c_result_handle;
+
+/* Native.result_handle_wrap(address) -> handle owning that result.
+ * Qnil for a NULL address (the caller keeps its empty-set path). */
+static VALUE nf_result_handle_wrap(VALUE self, VALUE address)
+{
+    void *result;
+
+    (void)self;
+    result = (void *)(uintptr_t)NUM2ULL(address);
+    if (!result)
+        return Qnil;
+    return TypedData_Wrap_Struct(c_result_handle, &rh_type, result);
 }
 
 /* ---- at_xpath single-result seam (TODO.perf/16) ----------------
@@ -3893,8 +3932,10 @@ static VALUE build_binding_document(void *doc)
 
     doc_addr = ULL2NUM((uint64_t)(uintptr_t)doc);
     new_doc = rb_obj_alloc(c_b_document);
-    rb_iv_set(new_doc, "@c_ptr",
-              rb_funcall(c_ffi_pointer, id_ptr_new, 1, doc_addr));
+    /* @c_ptr stays nil: the lazy c_ptr accessor mints the
+     * FFI::Pointer only when an FFI-seam caller needs it (native
+     * faces ride @c_address) — one object less per parsed document. */
+    rb_iv_set(new_doc, "@c_ptr", Qnil);
     rb_iv_set(new_doc, "@c_address", doc_addr);
     freed = rb_funcall(c_b_freed, id_freed_new, 1, ID2SYM(id_alive));
     rb_iv_set(new_doc, "@freed", freed);
@@ -4149,12 +4190,13 @@ static VALUE leptris_native_resolve_rb(VALUE self, VALUE lib_path)
 /*
  * Windows export discipline: a PE DLL exports only what a .def file or
  * __declspec(dllexport) names. native_layer requires the MINOR-SUFFIXED
- * symbol (native_3_4.so -> Init_native_3_4), but mkmf generates its own
- * .def listing just Init_native, and depending on toolchain that def
- * can win over ours (aarch64-ucrt ld does not auto-export the rest, so
- * the lookup 127s and the platform silently degrades to the FFI
- * surface). dllexport pins all four entry points into the export table
- * on every Windows toolchain; it is a no-op elsewhere.
+ * symbol (leptris_native_3_4.so -> Init_leptris_native_3_4), but mkmf
+ * generates its own .def listing just the target entry, and depending
+ * on toolchain that def can win over ours (aarch64-ucrt ld does not
+ * auto-export the rest, so the lookup 127s and the platform silently
+ * degrades to the FFI surface). dllexport pins every entry point into
+ * the export table on every Windows toolchain; it is a no-op
+ * elsewhere.
  */
 #if defined(_WIN32)
 #  define LEPTRIS_INIT_EXPORT __declspec(dllexport)
@@ -4462,7 +4504,20 @@ static VALUE nf_capabilities(VALUE module) {
  * a second gem's `Init_native` (loaded first) hijacked the call
  * and leptris's setup never ran (NativeNode undefined). The
  * exported plain `Init_native` stays only for the mkmf .def
- * contract; nothing in the gem loads it. */
+ * contract; nothing in the gem loads it.
+ *
+ * leptris-ruby#793 closes the SAME hole one level up: the per-minor
+ * SYMBOL NAMES were still shared across the tris gems (yeptris's
+ * lib/yeptris/native_3_4.so, teptris's lib/teptris/native_3_4.so
+ * and this gem's lib/leptris/xml/native_3_4.so all exported
+ * `Init_native_3_4`), and dln.c dlopens every extension
+ * RTLD_LAZY|RTLD_GLOBAL (ruby 3.4 dln.c:388) — on glibc the
+ * first-loaded gem's global symbol answered dlsym for every later
+ * gem, so `require "leptris/xml/native_3_4"` returned true while
+ * running yeptris's setup: leptris's own layer never loaded. The
+ * bundle is therefore GEM-NAMESPACED (leptris_native_<major>_
+ * <minor>.so -> Init_leptris_native_<major>_<minor>) — a symbol no
+ * sibling gem defines. */
 static void leptris_native_setup(void)
 {
     VALUE m_leptris, m_xml, m_native;
@@ -4699,6 +4754,11 @@ static void leptris_native_setup(void)
                               nf_create_binding_document, 0);
     c_doc_handle = rb_define_class_under(m_xml, "DocHandle", c_object);
     rb_undef_alloc_func(c_doc_handle);
+    c_result_handle = rb_define_class_under(m_xml, "XPathResultHandle",
+                                            c_object);
+    rb_undef_alloc_func(c_result_handle);
+    rb_define_module_function(m_native, "result_handle_wrap",
+                              nf_result_handle_wrap, 1);
     rb_define_module_function(m_native, "bulk_attributes", nf_bulk_attributes, 1);
     rb_define_module_function(m_native, "bulk_attr_faces",
                               nf_bulk_attr_faces, 2);
@@ -4718,23 +4778,32 @@ static void leptris_native_setup(void)
 
 /* MRI derives a C extension's init symbol from the require
  * feature's basename cut at the first dot. The per-minor artifacts
- * are therefore named dot-free (native_3_3.so / native_3_1.bundle
- * etc.), and each needs its exact init name exported. Defined
- * unconditionally on every platform since ruby#476: the darwin/
- * Linux per-minor bundles (native_<minor>) resolve these too —
- * an artifact only ever loads under the Ruby minor it was built
- * against. Each entry calls the PRIVATE setup directly (#582):
- * routing through the exported `Init_native` let whichever gem
- * defined that symbol first win the call on Linux's flat
- * namespace. */
-LEPTRIS_INIT_EXPORT void Init_native_3_1(void) { leptris_native_setup(); }
-LEPTRIS_INIT_EXPORT void Init_native_3_2(void) { leptris_native_setup(); }
-LEPTRIS_INIT_EXPORT void Init_native_3_3(void) { leptris_native_setup(); }
-LEPTRIS_INIT_EXPORT void Init_native_3_4(void) { leptris_native_setup(); }
-LEPTRIS_INIT_EXPORT void Init_native_4_0(void) { leptris_native_setup(); }
-LEPTRIS_INIT_EXPORT void Init_native_4_1(void) { leptris_native_setup(); }
+ * are therefore named dot-free (leptris_native_3_3.so /
+ * leptris_native_3_1.bundle etc.), and each needs its exact init
+ * name exported. Defined unconditionally on every platform since
+ * ruby#476: the darwin/Linux per-minor bundles
+ * (leptris_native_<minor>) resolve these too — an artifact only
+ * ever loads under the Ruby minor it was built against. Each entry
+ * calls the PRIVATE setup directly (#582): routing through the
+ * exported `Init_native` let whichever gem defined that symbol
+ * first win the call on Linux's flat namespace.
+ *
+ * The GEM-NAME prefix is load-bearing (#793): the previous
+ * Init_native_<minor> spelling was shared by all three tris gems,
+ * and under dln.c's RTLD_GLOBAL dlopen the first-loaded gem's
+ * symbol answered our require too — leptris's setup never ran.
+ * Init_leptris_native_<minor> is defined by this gem alone. */
+LEPTRIS_INIT_EXPORT void Init_leptris_native_3_1(void) { leptris_native_setup(); }
+LEPTRIS_INIT_EXPORT void Init_leptris_native_3_2(void) { leptris_native_setup(); }
+LEPTRIS_INIT_EXPORT void Init_leptris_native_3_3(void) { leptris_native_setup(); }
+LEPTRIS_INIT_EXPORT void Init_leptris_native_3_4(void) { leptris_native_setup(); }
+LEPTRIS_INIT_EXPORT void Init_leptris_native_4_0(void) { leptris_native_setup(); }
+LEPTRIS_INIT_EXPORT void Init_leptris_native_4_1(void) { leptris_native_setup(); }
 
 /* The plain entry stays exported for the mkmf .def contract (see
  * the LEPTRIS_INIT_EXPORT note); the gem's own loader only ever
- * requires the per-minor bundles. */
+ * requires the per-minor bundles. Nothing in the tris family
+ * requires a feature whose basename is `native`, so this symbol is
+ * inert at load time — the collision lived in the per-minor names
+ * above (#793). */
 LEPTRIS_INIT_EXPORT void Init_native(void) { leptris_native_setup(); }
