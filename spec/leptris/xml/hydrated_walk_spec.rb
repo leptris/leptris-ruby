@@ -65,4 +65,33 @@ RSpec.describe "leptris hydrated walk (read-time memo)" do
     expect(first).to eq("text here")
     expect(text.content).to equal(first)
   end
+
+  it "does not hydrate attribute packets or leaf content during the prime" do
+    # leptris-ruby#808: eager shape-(b) hydration paid 1,501 attr
+    # arrays + 3,000 attr value strings + 1,200 leaf content
+    # strings (~5,700 allocations) on every cold walk of a
+    # 300-record catalog — work the walk+read / children rows never
+    # read. The prime keeps only wrappers, children arrays and
+    # interned names.
+    catalog = "<catalog>" + (0...100).map { |i|
+      "<record id='r#{i}' kind='k'><field name='f' unit='u'>" \
+        "value #{i}</field></record>"
+    }.join + "</catalog>"
+    doc = Leptris::XML.parse(catalog)
+    doc.register_wrapper_klasses(
+      [Leptris::XML::NativeNode, nil, nil, nil, nil]
+    )
+    GC.start
+    before = GC.stat(:total_allocated_objects)
+    doc.native_node.children # the prime crossing
+    allocated = GC.stat(:total_allocated_objects) - before
+    # pre-#808: 1,212 (wrappers + children + attr packets + leaf
+    # content). post: 509 (wrappers + children arrays + names).
+    # Windows: every identity-cache key ULL2NUM(address) is a Bignum
+    # there (RUBY_FIXNUM_MAX is LONG_MAX/2 with a 32-bit long, 2^30-1)
+    # — ~505 keys on this fixture, so post-#808 reads 1,014 and
+    # pre-#808 would be ~1,717. The bound stays falsifiable on both.
+    limit = Gem.win_platform? ? 1100 : 700
+    expect(allocated).to be < limit
+  end
 end

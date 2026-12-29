@@ -119,6 +119,24 @@ class Leptris::XML::NodeSet
   end
   private :text_item_value
 
+  # Per-index materialization for native results the C bulk face
+  # defers (synthetic sequence/attribute kinds, compacted NULL
+  # slots). Reads every entry from the live result handle; the
+  # value capture for synthetic kinds happens while it is alive.
+  def materialize_per_index(n)
+    nodes = []
+    (0...n).each do |i|
+      ptr = Leptris::XML::FFI.leptris_xpath_result_get_node(@result_ptr, i)
+      next if ptr.null?
+      nodes << Leptris::XML::Node.wrap(
+        ptr, @document,
+        result_value: text_item_value(
+          Leptris::XML::FFI.leptris_xpath_result_node_kind(@result_ptr, i), i))
+    end
+    nodes
+  end
+  private :materialize_per_index
+
   # Iteration materializes: the first pass batch-fetches into @array
   # (yielding as it wraps), and every subsequent reader — each, [],
   # length — serves from the array. Repeated iteration without an
@@ -131,33 +149,20 @@ class Leptris::XML::NodeSet
       if n > 0 && native_fast?
         # TODO.perf/03: one C pass materializes the whole result —
         # class dispatch, synthetic text/attr value capture, and
-        # element identity-cache check/store in the ext. Qundef
-        # slots (rare non-element/attr/text kinds) and the >512
-        # remainder fall back to the per-index path below.
+        # element identity-cache check/store in the ext. Deferred
+        # synthetic kinds and compacted NULL slots answer nil from
+        # the C face (#808) and take the per-index path below.
+        # leptris-ruby#808: the all-materialized common case adopts
+        # the C-built array directly — the per-row Ruby rebuild loop
+        # (equal? sentinel probe + push per row, a second array) is
+        # gone.
         fast = Leptris::XML::Native.bulk_xpath(
           @document, @result_ptr.to_i)
-        nodes = []
-        fast.each_with_index do |node, i|
-          if node.equal?(Leptris::XML::Native)
-            ptr = Leptris::XML::FFI.leptris_xpath_result_get_node(@result_ptr, i)
-            next if ptr.null?
-            nodes << Leptris::XML::Node.wrap(
-              ptr, @document,
-              result_value: text_item_value(
-                Leptris::XML::FFI.leptris_xpath_result_node_kind(@result_ptr, i), i))
-          else
-            nodes << node
-          end
-        end
-        (fast.length...n).each do |i|
-          ptr = Leptris::XML::FFI.leptris_xpath_result_get_node(@result_ptr, i)
-          next if ptr.null?
-          nodes << Leptris::XML::Node.wrap(
-            ptr, @document,
-            result_value: text_item_value(
-              Leptris::XML::FFI.leptris_xpath_result_node_kind(@result_ptr, i), i))
-        end
-        @array = nodes
+        @array = if fast
+                   fast
+                 else
+                   materialize_per_index(n)
+                 end
       elsif n > 0
         # Batch-fetch all node pointers through the FFI seam
         # (leptris_xpath_result_get_nodes_ex copies every node kind,
