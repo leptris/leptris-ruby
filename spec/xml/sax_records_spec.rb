@@ -58,4 +58,48 @@ RSpec.describe Leptris::XML::SAX::Records do
   it "returns nil for malformed input (callback path reports position)" do
     expect(drain("<r><a></r>")).to be_nil
   end
+
+  # leptris-ruby#791: the engine's document-level sentinel is
+  # 0xFFFFFFFF (SAX_REC_NO_INDEX). parent folds it to nil so a
+  # `while (p = parent(i))` walk terminates at the root; feeding
+  # the sentinel back as an array index raises RangeError on
+  # Windows, where 0xFFFFFFFF * REC_U32 exceeds a 32-bit long.
+  it "returns nil for the parent of document-level records" do
+    table = drain("<r><a>x</a></r>")
+    expect(table).not_to be_nil
+    expect(table.parent(0)).to be_nil
+    expect(table.parent(1)).to eq(0)
+    expect(table.parent(2)).to eq(1)
+    table.free
+  end
+
+  it "walks the parent chain to the root without a sentinel step" do
+    table = drain("<r><a>x</a></r>")
+    depth_of = lambda do |index|
+      depth = 0
+      walk = index
+      while (parent = table.parent(walk))
+        depth += 1
+        walk = parent
+      end
+      depth
+    end
+    expect(depth_of.call(0)).to eq(0)
+    expect(depth_of.call(1)).to eq(1)
+    expect(depth_of.call(2)).to eq(2)
+    # a stray sentinel/large index answers nil on every platform
+    expect(table.parent(0xFFFFFFFF)).to be_nil
+    expect(table.parent(table.count)).to be_nil
+    table.free
+  end
+
+  it "reads the u32 record columns unsigned on every platform" do
+    # The Windows RangeError was an index conversion, not the read;
+    # pin the unsigned read primitive the table drains through.
+    ptr = ::FFI::MemoryPointer.new(:uint32, 2)
+    ptr.put_uint32(0, 0xFFFFFFFF)
+    ptr.put_uint32(4, 7)
+    expect(ptr.read_array_of_uint32(2)).to eq([0xFFFFFFFF, 7])
+    expect(described_class::NO_INDEX).to eq(0xFFFFFFFF)
+  end
 end

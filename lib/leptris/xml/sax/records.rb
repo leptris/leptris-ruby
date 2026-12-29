@@ -27,6 +27,8 @@ class Leptris::XML::SAX::Records
   ATTR = Leptris::XML::FFI::SaxAttr
   REC_U32 = REC.size / 4
   ATTR_U32 = ATTR.size / 4
+  # Engine sentinel for "no record index" (document-level parent).
+  NO_INDEX = Leptris::XML::FFI::SAX_REC_NO_INDEX
 
   attr_reader :count, :attr_count
 
@@ -90,9 +92,18 @@ class Leptris::XML::SAX::Records
     @rec_u32[i * REC_U32]
   end
 
-  # Parent record index (0xFFFFFFFF for document-level records).
+  # Parent record index, or nil for document-level records. The
+  # engine's sentinel (0xFFFFFFFF, NO_INDEX) folds to nil here:
+  # callers walk the tree with `while (parent = parent(i))`, and a
+  # raw sentinel fed back as an index overflows a 32-bit C long on
+  # Windows (Array#[] converts the 0xFFFFFFFF * stride index via
+  # NUM2LONG -> RangeError, #791). The bounds guard keeps every
+  # out-of-range index answering nil on every platform.
   def parent(i)
-    @rec_u32[i * REC_U32 + 1]
+    return nil if i.negative? || i >= @count
+
+    parent = @rec_u32[i * REC_U32 + 1]
+    parent == NO_INDEX ? nil : parent
   end
 
   # Element name or text content — ONE String per call, UTF-8.
