@@ -65,21 +65,30 @@ LoadError.
 
 ## 3. Packaging
 
-- Platform gems: the vendor tree + one bundle per supported minor.
-  The supported-minor list is a single constant (SUPPORTED_MINORS)
-  consumed by the build matrix, the packaging loop, and CI — never
-  inlined per-job.
+- Platform gems: the vendor tree + one bundle per supported minor. The
+  platform list, the supported-minor list and the per-platform minor map
+  are ONE file per gem — `lib/<pkg>/supported.rb`
+  (`<Gem>::Supported.platforms` / `.minors_for(platform)` /
+  `.glibc_floor_for(platform)`) — read by the org release train's plan job
+  (leptris/.github) and by every packaging task; never inlined per-job,
+  per-workflow or per-Rakefile. Canonical RubyGems platform names only.
 - Source (ruby-platform) gems: full engine + utf8proc + ext sources
   so users compile at install; no vendored binaries.
 - Windows: one DLL per minor, built per minor before packaging.
 
 ## 4. The gates (CI is the only validator)
 
-- **glibc floor**: the gnu linux gems must bind ≤ GLIBC 2.31 — the
-  release asserts the max symbol version from the built artifact
+- **glibc floor**: every gnu linux gem carries a per-platform floor in
+  `supported.rb` (`glibc_floor_for`) — the max `GLIBC_2.X` symbol version
+  ANY `.so` in the packed gem may bind. The gate is one integer per
+  platform because it covers the whole gem, so it carries the highest
+  binding in it: the per-minor bundles, not the engine library (the
+  bullseye-built `libleptris.so` binds ≤ 2.31 per leptris-ruby #2109, while
+  the ruby ≥ 4.0 bundles build in bookworm and bind 2.34). The release
+  asserts the max symbol version from the built artifact
   (`strings lib*.so | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1`)
-  and fails naming the bound version. Build in old-glibc containers
-  (bullseye per Ruby minor); never on floating ubuntu images.
+  and fails naming the bound version. Build in old-glibc containers per
+  the shared topology's family preference; never on floating ubuntu images.
 - **Engine-lockstep refusal**: the build fetches the engine at the
   pinned tag and FAILS the release when the tag does not exist —
   a stale-pin release must be structurally impossible.
