@@ -57,7 +57,7 @@ jobs:
     with:
       gem: leptris
       engine_repo: leptris/leptris
-      engine_version: '1.10.25'
+      engine_version: '1.10.26'
       next_version: ${{ inputs.next_version || '' }}
       ref: ''
       publish: true
