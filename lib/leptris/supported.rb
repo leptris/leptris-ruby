@@ -48,26 +48,27 @@ module Leptris
     # is the platform's SHIPPED policy (what the published artifacts
     # physically carry, verified against the 1.10.16.1 gems):
     #
-    #   x64-mingw32 / x64-mingw-ucrt: 3.3/3.4/4.0. A PE DLL must bind its
-    #     build Ruby's runtime, so one DLL per minor ships and each is
-    #     compiled by its own minor's interpreter (native.c pins every
+    #   x64-mingw32 / x64-mingw-ucrt: 3.3/3.4/4.0/4.1. A PE DLL must bind
+    #     its build Ruby's runtime, so one DLL per minor ships and each
+    #     is compiled by its own minor's interpreter (native.c pins every
     #     Init_native_<minor> symbol with dllexport at the source level).
-    #   aarch64-mingw-ucrt: 3.4/4.0 — Ruby 3.3 is unavailable on the
+    #   aarch64-mingw-ucrt: 3.4/4.0/4.1 — Ruby 3.3 is unavailable on the
     #     windows-11-arm runner.
     #
     # THE WINDOWS 4.1 DECISION (leptris/.github#1 acceptance criterion
-    # "a documented decision on Windows 4.1 native bundles"): NO Windows
-    # platform gem carries a 4.1 bundle. Ruby 4.1 on Windows is the MSVC
-    # *mswin* build — a different ABI from the mingw-ucrt platform gems —
-    # and RubyInstaller publishes no 4.1 ucrt build, so no 4.1 DLL can be
-    # compiled for these gems. A Windows 4.1 host therefore installs the
-    # ruby-platform variant and compiles at install (verified by the
-    # mswin-4.1 legs in .github/workflows/build.yml, which run the full
-    # suite on the mswin ABI). Revisit when a 4.1 ucrt Ruby appears.
+    # "a documented decision on Windows 4.1 native bundles"): the
+    # platform gems DO carry a 4.1 bundle. The original NO-4.1 call
+    # rested on RubyInstaller publishing no 4.1 ucrt build; RubyInstaller
+    # 4.1.0-1 now ships both x64 and arm64 ucrt packages, and
+    # setup-ruby v1.350.0 resolves plain `4.1` on Windows to ruby 4.1.0
+    # [x64-mingw-ucrt] (leptris-ruby#764; the plain and mswin-4.1 legs in
+    # .github/workflows/build.yml are green on main). The MSVC *mswin*
+    # build is a separate ABI and installs the ruby-platform variant;
+    # its mswin-4.1 legs keep running the suite on that ABI.
     MINORS_BY_PLATFORM = {
-      "x64-mingw32" => %w[3.3 3.4 4.0],
-      "x64-mingw-ucrt" => %w[3.3 3.4 4.0],
-      "aarch64-mingw-ucrt" => %w[3.4 4.0]
+      "x64-mingw32" => %w[3.3 3.4 4.0 4.1],
+      "x64-mingw-ucrt" => %w[3.3 3.4 4.0 4.1],
+      "aarch64-mingw-ucrt" => %w[3.4 4.0 4.1]
     }.freeze
 
     # The max GLIBC_2.X symbol version a packed gnu platform gem may bind
