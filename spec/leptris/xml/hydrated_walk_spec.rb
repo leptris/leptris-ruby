@@ -87,6 +87,11 @@ RSpec.describe "leptris hydrated walk (read-time memo)" do
     allocated = GC.stat(:total_allocated_objects) - before
     # pre-#808: 1,212 (wrappers + children + attr packets + leaf
     # content). post: 509 (wrappers + children arrays + names).
-    expect(allocated).to be < 700
+    # Windows: every identity-cache key ULL2NUM(address) is a Bignum
+    # there (RUBY_FIXNUM_MAX is LONG_MAX/2 with a 32-bit long, 2^30-1)
+    # — ~505 keys on this fixture, so post-#808 reads 1,014 and
+    # pre-#808 would be ~1,717. The bound stays falsifiable on both.
+    limit = Gem.win_platform? ? 1100 : 700
+    expect(allocated).to be < limit
   end
 end
