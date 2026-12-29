@@ -88,6 +88,46 @@ RSpec.describe "Ractor support",
     expect(take(r)).to eq((25..50).map(&:to_s))
   end
 
+  # leptris-ruby#809: the lazy NodeSet's shared releaser was a Method
+  # constant — not Ractor-shareable — so a worker Ractor's doc.xpath
+  # raised Ractor::IsolationError on the FFI-only lane (NATIVE_FAST
+  # undefined: the ruby-platform gem install). The lane is chosen at
+  # require time, so the probe runs its own ruby forced onto the FFI
+  # surface, where the lazy NodeSet takes the AutoPointer branch.
+  # Ruby >= 4.0 only: worker-Ractor finalizer GC (the AutoPointer and
+  # document finalizers) is sound from 4.0 on (see
+  # ractor_xpath_cache_spec).
+  it "builds a lazy FFI-lane NodeSet inside a ractor" do
+    skip "worker-Ractor finalizers need Ruby >= 4.0" if RUBY_VERSION < "4.0"
+    require "open3"
+    ruby = File.join(RbConfig::CONFIG["bindir"],
+                     RbConfig::CONFIG["ruby_install_name"])
+    lib = File.expand_path("../../lib", __dir__)
+    probe = <<~RUBY
+      require "leptris"
+      raise "expected the FFI lane" if defined?(Leptris::XML::NATIVE_FAST)
+      Leptris::XML.parse("<warm/>")
+      [Leptris::XML::NodeSet, Leptris::XML::XPath, Leptris::XML::Searchable,
+       Leptris::XML::FFI, Leptris::XML::Document].each(&:to_s)
+      worker = Ractor.new do
+        answer = -> {
+          doc = Leptris::XML.parse("<r><e/><e/></r>")
+          set = doc.xpath("//e")
+          [set.size, set.to_a.map(&:name), set.first.name]
+        }.call
+        GC.start # finalize the AutoPointer on this ractor's thread
+        answer
+      end
+      result = worker.respond_to?(:value) ? worker.value : worker.take
+      puts result.inspect
+    RUBY
+    env = { "LEPTRIS_LIB_PATH" => ENV["LEPTRIS_LIB_PATH"],
+            "LEPTRIS_NO_NATIVE" => "1" }.compact
+    out, err, status = Open3.capture3(env, ruby, "-I", lib, "-e", probe)
+    expect(status).to be_success, err
+    expect(out.strip).to eq("[2, [\"e\", \"e\"], \"e\"]")
+  end
+
   it "frees documents through GC inside a ractor" do
     r = Ractor.new do
       50.times do
