@@ -210,8 +210,14 @@ task :compile do
                        "-DCMAKE_C_FLAGS='#{pgo_cflags}'")
       end
     sh "cmake -B #{build}/build -S #{build} #{pgo_base} " \
-       "-DLEPTRIS_BUILD_CLI=ON -DLEPTRIS_ENABLE_PGO=GENERATE"
-    sh "cmake --build #{build}/build --config Release -j 4"
+       "-DLEPTRIS_BUILD_CLI=ON -DLEPTRIS_BUILD_BENCHMARKS=ON " \
+       "-DLEPTRIS_ENABLE_PGO=GENERATE"
+    # Only the trainers build: the CLI (parse corpus) and the leptris-only
+    # mutation rows. A parse-only profile de-inlines the mutation ops and
+    # the engine's release proof read the modify row +5.8%/+6.8%
+    # (leptris/leptris#2464, PR leptris/leptris#2480).
+    sh "cmake --build #{build}/build --config Release -j 4 " \
+       "--target leptris-cli bench_mutate_ops bench_append_split"
     cli = File.join(build, "build", "cli", "leptris")
     pgo_dir = File.join(build, "build", "pgo-data")
     corpus = Dir[File.join(build, "benchmarks", "data", "*.xml")]
@@ -220,12 +226,40 @@ task :compile do
       system({ "LLVM_PROFILE_FILE" => File.join(pgo_dir, "%p.profraw") },
              cli, "parse", xml, out: File::NULL, err: File::NULL)
     end
+    # Mutation-shaped training: the six public ops at volume and the
+    # create/append split. Fixed workloads, no fixtures, cwd-independent.
+    # Both targets are unconditional in benchmarks/CMakeLists.txt (leptris
+    # only, no pugixml/libxml2); probe the flat single-config path and the
+    # multi-config per-configuration dirs (Release/...) alike, and warn
+    # loudly if a trainer is missing — a silent skip would leave the
+    # mutation rows trained by the parse corpus alone.
+    %w[bench_mutate_ops bench_append_split].each do |trainer|
+      bin = Dir[File.join(build, "build", "**", trainer)]
+            .find { |f| File.file?(f) && File.executable?(f) }
+      unless bin
+        warn "leptris: PGO mutation trainer #{trainer} not found under " \
+             "#{File.join(build, "build")} — training stays parse-only for " \
+             "the mutation rows (leptris/leptris#2464)"
+        next
+      end
+      ok = system({ "LLVM_PROFILE_FILE" => File.join(pgo_dir, "%p.profraw") },
+                  bin, out: File::NULL, err: File::NULL)
+      unless ok
+        warn "leptris: PGO mutation trainer #{trainer} exited nonzero — " \
+             "its profile is partial or absent"
+      end
+    end
     if RUBY_PLATFORM =~ /darwin/
       sh "xcrun llvm-profdata merge -output=#{File.join(pgo_dir, 'default.profdata')} " \
          "#{File.join(pgo_dir, '*.profraw')}"
     end
+    # The USE reconfigure turns the trainer-only targets back OFF
+    # (benchmarks — explicit here, also in CMAKE_FLAGS): only the library
+    # is built with the merged profile, and the GENERATE-stage trainer
+    # binaries never ride the USE build.
     sh "cmake -B #{build}/build -S #{build} #{cmake_base} " \
-       "-DLEPTRIS_BUILD_CLI=OFF -DLEPTRIS_ENABLE_PGO=USE"
+       "-DLEPTRIS_BUILD_CLI=OFF -DLEPTRIS_BUILD_BENCHMARKS=OFF " \
+       "-DLEPTRIS_ENABLE_PGO=USE"
     sh "cmake --build #{build}/build --config Release -j 4"
     rescue => e
       warn "leptris: PGO trainer failed (#{e.message.to_s[0, 160]}); " \
