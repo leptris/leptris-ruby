@@ -40,6 +40,25 @@
   publishes `4.1-rc-*`), and `ffi` 4.1 platform gems (1.17.4 caps at
   `< 4.1.dev`, so a 4.1 install builds ffi from source).
 
+### Performance
+
+- **The subtree prime stops hydrating attribute packets and leaf
+  contents ahead of any read (leptris-ruby#808, moxml#834 structural
+  rows).** The registered-consumer prime (`children_read` on the
+  first element) used to mint every element's attribute-value strings
+  and every leaf's content string in C before anything asked for
+  them — 4,200 strings plus 1,500 attribute-array allocations in the
+  moxml scoreboard's `walk+read (cold)` / `children recursion (cold)`
+  rows (allocs 18,332 -> 12,632, -31%; 16,832 -> 11,132, -34%). The
+  memos now hydrate on first read: `attribute_pairs` keeps its
+  cache-first face and its shape (b) write-back (a cold capture
+  memoizes; repeats answer the same array) and `nn_content` computes
+  and memoizes leaf content on first read. Interleaved A/B pairs
+  (Ruby 4.0.7, leptris 1.10.22, 7 reps x 10 pairs, loaded host):
+  median 1.04-1.09x on `walk+read (cold)` and 1.07x on `children
+  recursion (cold)`; `xpath //field (each)` unchanged (14 allocs —
+  that row's cost is moxml's NodeSet wrap loop, not the mint).
+
 ### Fixed
 
 - **The native layer loads when a sibling tris gem is required first
