@@ -1,0 +1,54 @@
+# Ruby binding benchmark scorecard: leptris-ruby (default native-layer
+# path) vs Nokogiri — the Ruby twin of libleptris's python-benchmark.yml.
+# Nightly + manual; the JSON artifact matches the site benchmark schema
+# (leptris.github.io src/data/benchmarks/results/xml-ruby.json).
+
+name: ruby-benchmark
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+# Benchmark: concurrent runs skew each other; newest wins.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    name: matrix (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+
+      # Compiles the pinned engine (LIBLEPTRIS_VERSION), utf8proc and the
+      # per-minor native bundle — the same path the platform gems ship.
+      - name: Compile the pinned engine and native layer
+        run: bundle exec rake compile
+
+      - name: Run the binding scorecard
+        shell: bash
+        run: |
+          bundle exec ruby -Ilib benchmark/scorecard.rb --json \
+            | tee "ruby-benchmark-results-${{ matrix.os }}.json"
+
+      - name: Upload the scorecard artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ruby-benchmark-results-${{ matrix.os }}
+          path: ruby-benchmark-results-${{ matrix.os }}.json
+          retention-days: 90
