@@ -402,6 +402,88 @@ class Leptris::XML::Descriptor
   private_constant :ROW_OP_KINDS
 
   def build_result(ops)
+    # libleptris 1.9.387 (leptris#1854): the packed-blob lane crosses
+    # once with no per-op host struct/pointer/string allocations. Keep
+    # the struct lane as the fallback for older engines (soft attach)
+    # and the rare shapes the blob cannot encode (an empty attr name).
+    if Leptris::XML::FFI.respond_to?(:leptris_plan_result_build_packed)
+      result = build_result_packed(ops)
+      return result if result
+    end
+    build_result_struct(ops)
+  end
+
+  # Build the packed op blob (five native uint32 per op followed by
+  # name+NUL and value bytes) into one MemoryPointer and cross once.
+  # Returns nil when the op stream cannot be packed (empty attr name)
+  # so build_result falls back to the struct lane.
+  def build_result_packed(ops)
+    kinds = Array.new(ops.size)
+    total = 0
+    ops.each_with_index do |op, i|
+      kind = ROW_OP_KINDS.fetch(op.fetch(:kind)) do
+        raise ArgumentError,
+          "op kind must be one of #{ROW_OP_KINDS.keys.inspect}"
+      end
+      kinds[i] = kind
+      total += 20
+      name = op[:name]
+      unless name.nil?
+        name = name.to_s unless name.is_a?(::String)
+        nl = name.bytesize
+        return nil if nl.zero? || nl > 0xFFFF_FFFF
+
+        total += nl + 1
+      end
+      value = op[:value]
+      unless value.nil?
+        value = value.to_s unless value.is_a?(::String)
+        vl = value.bytesize
+        return nil if vl > 0xFFFF_FFFF
+
+        total += vl
+      end
+    end
+    memory = ::FFI::MemoryPointer.new(:char, total)
+    offset = 0
+    ops.each_with_index do |op, i|
+      name = op[:name]
+      name = name.to_s unless name.nil? || name.is_a?(::String)
+      value = op[:value]
+      value = value.to_s unless value.nil? || value.is_a?(::String)
+      nl = name ? name.bytesize : 0
+      vl = value ? value.bytesize : 0
+      memory.put_uint32(offset, kinds[i])
+      memory.put_uint32(offset + 4, op.fetch(:plan_index, 0))
+      memory.put_uint32(offset + 8, op.fetch(:row_index, 0xFFFF_FFFF))
+      memory.put_uint32(offset + 12, nl)
+      memory.put_uint32(offset + 16, vl)
+      offset += 20
+      if nl > 0
+        memory.put_bytes(offset, name, 0, nl)
+        offset += nl
+        memory.put_uint8(offset, 0)
+        offset += 1
+      end
+      if vl > 0
+        memory.put_bytes(offset, value, 0, vl)
+        offset += vl
+      end
+    end
+    status = ::FFI::MemoryPointer.new(:int)
+    raw = Leptris::XML::FFI.leptris_plan_result_build_packed(
+      @handle, memory, total, status)
+    if raw.null?
+      code = status.read_int
+      memory.free
+      raise_build_result_error(ops, code)
+    end
+    memory.free
+    Leptris::XML::PlanValue.new(ResultHandle.new(raw),
+                                owner: true, plans: @plans, plan: @plans[0])
+  end
+
+  def build_result_struct(ops)
     memory = ::FFI::MemoryPointer.new(Leptris::XML::FFI::PlanRowOp, ops.size)
     anchors = [memory]
     ops.each_with_index do |op, i|
@@ -432,25 +514,29 @@ class Leptris::XML::Descriptor
     status = ::FFI::MemoryPointer.new(:int)
     raw = Leptris::XML::FFI.leptris_plan_result_build(
       @handle, memory, ops.size, status)
-    if raw.null?
-      # leptris#1966 ask 2: the bare "status=-5" sent three consumers
-      # hunting an ABI bug that did not exist. Carry the op-stream
-      # shape — op count, plan count, and the ops at the highest
-      # plan_index — so an out-of-range reference is visible at a
-      # glance.
-      max_pi = ops.filter_map { |o| o[:plan_index] }.max
-      at_max = ops.each_index
-                  .select { |i| ops[i][:plan_index] == max_pi }
-                  .first(3)
-      raise Leptris::XML::Error,
-        "plan result build failed (status=#{status.read_int}; " \
-        "ops=#{ops.size} plans=#{@plans.size} " \
-        "max_plan_index=#{max_pi.inspect} " \
-        "ops_at_max=#{at_max.map { |i| [i, ops[i][:kind], ops[i][:row_index]] }.inspect})"
-    end
+    raise_build_result_error(ops, status.read_int) if raw.null?
+
     Leptris::XML::PlanValue.new(ResultHandle.new(raw),
                                 owner: true, plans: @plans, plan: @plans[0])
   end
+
+  # leptris#1966 ask 2: the bare "status=-5" sent three consumers
+  # hunting an ABI bug that did not exist. Carry the op-stream shape —
+  # op count, plan count, and the ops at the highest plan_index — so
+  # an out-of-range reference is visible at a glance.
+  def raise_build_result_error(ops, status)
+    max_pi = ops.filter_map { |o| o[:plan_index] }.max
+    at_max = ops.each_index
+                .select { |i| ops[i][:plan_index] == max_pi }
+                .first(3)
+    raise Leptris::XML::Error,
+      "plan result build failed (status=#{status}; " \
+      "ops=#{ops.size} plans=#{@plans.size} " \
+      "max_plan_index=#{max_pi.inspect} " \
+      "ops_at_max=#{at_max.map { |i| [i, ops[i][:kind], ops[i][:row_index]] }.inspect})"
+  end
+  private :build_result_packed, :build_result_struct,
+          :raise_build_result_error
 
   # libleptris 1.9.312 (#1551): serialize a walk result back to
   # XML guided by this plan — the plan supplies element wrappers
