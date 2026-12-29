@@ -10,10 +10,19 @@ class Leptris::XML::NodeSet
 
   # One shared releaser for every lazy NodeSet: AutoPointer only needs a
   # callable, and minting the Method per result cost a measured ~120 ns
-  # plus one object on every xpath call (leptris/leptris#2497). A
-  # constant (not a class ivar) keeps the Ractor contract — child
-  # ractors cannot read class ivars (see Searchable.cache_store).
-  RESULT_RELEASER = Leptris::XML::FFI.method(:leptris_xpath_result_free)
+  # plus one object on every xpath call (leptris/leptris#2497). A Method
+  # object is not Ractor-shareable — a worker Ractor reading the
+  # constant raised Ractor::IsolationError (leptris-ruby#809) — while a
+  # module whose singleton #call frees the result is shareable and is
+  # still one process-wide object with no per-result mint.
+  module ResultReleaser
+    def self.call(ptr)
+      Leptris::XML::FFI.leptris_xpath_result_free(ptr)
+    end
+  end
+  private_constant :ResultReleaser
+
+  RESULT_RELEASER = ResultReleaser
 
   # Two construction modes:
   # - eager: pass an Array of Nodes (e.g. Element#children builds one)
