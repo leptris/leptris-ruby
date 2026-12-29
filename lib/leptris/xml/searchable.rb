@@ -107,7 +107,7 @@ module Leptris::XML::Searchable
       end
     if result_ptr.null?
       raise Leptris::XML::XPathError,
-        Leptris::XML::FFI.leptris_last_error.to_s
+        Leptris::XML::NativeSeam.last_error
     end
 
     Leptris::XML::Searchable.wrap_xpath_result(document, result_ptr)
@@ -156,7 +156,7 @@ module Leptris::XML::Searchable
       end
     if result_ptr.null?
       raise Leptris::XML::XPathError,
-        Leptris::XML::FFI.leptris_last_error.to_s
+        Leptris::XML::NativeSeam.last_error
     end
     Leptris::XML::Searchable.wrap_xpath_first_result(document, result_ptr)
   end
@@ -227,7 +227,7 @@ module Leptris::XML::Searchable
       Leptris::XML::Searchable.xpath_version_code(version), nil)
     if result_ptr.null?
       raise Leptris::XML::XPathError,
-        Leptris::XML::FFI.leptris_last_error.to_s
+        Leptris::XML::NativeSeam.last_error
     end
     Leptris::XML::Searchable.wrap_xpath_result(document, result_ptr)
   end
@@ -331,8 +331,11 @@ module Leptris::XML::Searchable
       first = Leptris::XML::Native.at_xpath_first(
         document, result_ptr.address)
       return first unless first.equal?(Leptris::XML::Native)
+      # Non-nodeset scalar: the shared wrap owns type + scalar read
+      # (and the free) through the native seam.
+      return wrap_xpath_result(document, result_ptr)
     end
-    type = Leptris::XML::FFI.leptris_xpath_result_type(result_ptr)
+    type = Leptris::XML::NativeSeam.xpath_result_type(result_ptr)
     if type == Leptris::XML::FFI::XPATH_NODESET
       ptr = Leptris::XML::FFI.leptris_xpath_result_get_node(result_ptr, 0)
       if ptr.null?
@@ -365,7 +368,7 @@ module Leptris::XML::Searchable
   # expressions): wraps a raw XPathResult pointer into the
   # Ruby-typed result and frees the C handle.
   def self.wrap_xpath_result(document, result_ptr)
-    type = Leptris::XML::FFI.leptris_xpath_result_type(result_ptr)
+    type = Leptris::XML::NativeSeam.xpath_result_type(result_ptr)
     case type
     when Leptris::XML::FFI::XPATH_NODESET
       # leptris-ruby#775: stay LAZY. The native eager materialize
@@ -379,26 +382,25 @@ module Leptris::XML::Searchable
       # medium-doc xpath op 0.47x -> ahead of moxml).
       Leptris::XML::NodeSet.from_result(document, result_ptr)
     when Leptris::XML::FFI::XPATH_BOOLEAN
-      v = Leptris::XML::FFI.leptris_xpath_result_boolean(result_ptr) != 0
-      Leptris::XML::FFI.leptris_xpath_result_free(result_ptr)
+      v = Leptris::XML::NativeSeam.xpath_result_boolean(result_ptr)
+      Leptris::XML::NativeSeam.xpath_result_free(result_ptr)
       v
     when Leptris::XML::FFI::XPATH_NUMBER
-      v = Leptris::XML::FFI.leptris_xpath_result_number(result_ptr)
-      Leptris::XML::FFI.leptris_xpath_result_free(result_ptr)
+      v = Leptris::XML::NativeSeam.xpath_result_number(result_ptr)
+      Leptris::XML::NativeSeam.xpath_result_free(result_ptr)
       v
     when Leptris::XML::FFI::XPATH_STRING
-      str_ptr = Leptris::XML::FFI.leptris_xpath_result_string(result_ptr)
-      v = Leptris::XML::FFI.read_owned_string(str_ptr)
-      Leptris::XML::FFI.leptris_xpath_result_free(result_ptr)
+      v = Leptris::XML::NativeSeam.xpath_result_string(result_ptr)
+      Leptris::XML::NativeSeam.xpath_result_free(result_ptr)
       v
     when Leptris::XML::FFI::XPATH_FUNCTION
-      Leptris::XML::FFI.leptris_xpath_result_free(result_ptr)
+      Leptris::XML::NativeSeam.xpath_result_free(result_ptr)
       raise Leptris::XML::XPathError,
             'XPath function items cannot cross the FFI boundary yet ' \
             '(libleptris TODO 07; call them inside the expression, ' \
             'e.g. for-each((1,2), function($n){$n+1}))'
     else
-      Leptris::XML::FFI.leptris_xpath_result_free(result_ptr)
+      Leptris::XML::NativeSeam.xpath_result_free(result_ptr)
       raise Leptris::XML::XPathError, "unknown xpath result type #{type}"
     end
   end

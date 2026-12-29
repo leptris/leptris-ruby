@@ -98,7 +98,7 @@ class Leptris::XML::Node
       end
     end
 
-    node_type ||= Leptris::XML::FFI.leptris_node_get_type(c_ptr)
+    node_type ||= Leptris::XML::NativeSeam.node_type(c_ptr)
     node = construct(c_ptr, document, parent, node_type, result_value)
 
     cache[address] = node if document
@@ -169,7 +169,7 @@ class Leptris::XML::Node
   def type
     return @node_type if @node_type
     ensure_alive!
-    @node_type = Leptris::XML::FFI.leptris_node_get_type(c_ptr)
+    @node_type = Leptris::XML::NativeSeam.node_type(c_ptr)
   end
   alias_method :node_type, :type
 
@@ -224,8 +224,7 @@ class Leptris::XML::Node
       return @parent
     end
     ensure_alive!
-    ptr = Leptris::XML::FFI.leptris_node_parent(c_ptr)
-    result = ptr.null? ? nil : Leptris::XML::Node.wrap(ptr, @document)
+    result = Leptris::XML::NativeSeam.node_parent(@document, self)
     if @document
       @parent = result
       @parent_version = @document.version
@@ -242,8 +241,7 @@ class Leptris::XML::Node
   # unstamped derivation at most once per version.
   def unstamped_parent
     ensure_alive!
-    ptr = Leptris::XML::FFI.leptris_node_parent(c_ptr)
-    ptr.null? ? nil : Leptris::XML::Node.wrap(ptr, @document)
+    Leptris::XML::NativeSeam.node_parent(@document, self)
   end
 
   # Mutation sites move nodes ACROSS documents: the moved node's
@@ -451,9 +449,8 @@ class Leptris::XML::Node
 
   def child
     ensure_alive!
-    ptr = Leptris::XML::FFI.leptris_node_first_child(c_ptr)
-    return nil if ptr.null?
-    Leptris::XML::Node.wrap(ptr, @document, parent: as_element_or_self)
+    Leptris::XML::NativeSeam.node_first_child(
+      @document, self, parent: as_element_or_self)
   end
 
   def children
@@ -493,8 +490,8 @@ class Leptris::XML::Node
       return @next_sibling
     end
     ensure_alive!
-    ptr = Leptris::XML::FFI.leptris_node_next_sibling(c_ptr)
-    result = ptr.null? ? nil : Leptris::XML::Node.wrap(ptr, @document, parent: @parent)
+    result = Leptris::XML::NativeSeam.node_next_sibling(
+      @document, self, parent: @parent)
     if @document
       @next_sibling = result
       @next_sibling_version = @document.version
@@ -508,8 +505,8 @@ class Leptris::XML::Node
       return @previous_sibling
     end
     ensure_alive!
-    ptr = Leptris::XML::FFI.leptris_node_previous_sibling(c_ptr)
-    result = ptr.null? ? nil : Leptris::XML::Node.wrap(ptr, @document, parent: @parent)
+    result = Leptris::XML::NativeSeam.node_previous_sibling(
+      @document, self, parent: @parent)
     if @document
       @previous_sibling = result
       @previous_sibling_version = @document.version

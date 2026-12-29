@@ -35,7 +35,7 @@ class Leptris::XML::Diff
       document_a.c_ptr, document_b.c_ptr, flags, nil)
     if raw.null?
       raise Leptris::XML::Error,
-        "leptris_diff failed: #{Leptris::XML::FFI.leptris_last_error}"
+        "leptris_diff failed: #{Leptris::XML::NativeSeam.last_error}"
     end
     new(Handle.new(raw))
   end

@@ -25,7 +25,7 @@ class Leptris::XML::XPath
     raw = Leptris::XML::FFI.leptris_xpath_compile(expression.to_s)
     if raw.null?
       raise Leptris::XML::XPathError,
-        "invalid expression: #{Leptris::XML::FFI.leptris_last_error}"
+        "invalid expression: #{Leptris::XML::NativeSeam.last_error}"
     end
     version_code =
       Leptris::XML::Searchable.xpath_version_code(version) if version
@@ -82,7 +82,7 @@ class Leptris::XML::XPath
       end
     if result_ptr.null?
       raise Leptris::XML::XPathError,
-        Leptris::XML::FFI.leptris_last_error.to_s
+        Leptris::XML::NativeSeam.last_error
     end
     Leptris::XML::Searchable.wrap_xpath_result(document, result_ptr)
   end

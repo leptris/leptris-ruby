@@ -46,7 +46,7 @@ module Leptris::XML
           content, content.bytesize)
         if raw.null?
           raise Leptris::XML::Error,
-            "DTD parse failed: #{Leptris::XML::FFI.leptris_last_error}"
+            "DTD parse failed: #{Leptris::XML::NativeSeam.last_error}"
         end
         new(OwnedHandle.new(raw))
       end

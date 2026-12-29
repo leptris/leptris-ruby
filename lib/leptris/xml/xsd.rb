@@ -87,7 +87,7 @@ module Leptris::XML::XSD
       if raw.null?
         raise Leptris::XML::Error,
           "schema compile failed (status #{status.read_int}): " \
-          "#{Leptris::XML::FFI.leptris_last_error}"
+          "#{Leptris::XML::NativeSeam.last_error}"
       end
       new(Handle.new(raw))
     end

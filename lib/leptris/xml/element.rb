@@ -143,7 +143,7 @@ class Leptris::XML::Element < Leptris::XML::Node
       return v
     end
     ensure_alive!
-    v = Leptris::XML::FFI.leptris_element_attribute(c_ptr, name)
+    v = Leptris::XML::NativeSeam.element_attribute(self, name)
     # Namespace-aware misses (an undeclared prefix never resolves
     # through in-scope declarations) fall back to the WRITTEN name
     # — the same flat face #attributes exposes, so a value written
@@ -250,6 +250,10 @@ class Leptris::XML::Element < Leptris::XML::Node
   def each_attribute
     return enum_for(:each_attribute) unless block_given?
     ensure_alive!
+    if NATIVE_ATTR_ROWS && @c_address && @document
+      attribute_rows_native.each { |attr| yield attr }
+      return self
+    end
     attr = Leptris::XML::FFI.leptris_element_first_attribute(c_ptr)
     until attr.nil? || attr.null?
       name = Leptris::XML::FFI.leptris_attribute_get_name(attr)
@@ -432,12 +436,7 @@ class Leptris::XML::Element < Leptris::XML::Node
   # or nil when the element has none.
   def prefix
     ensure_alive!
-    if native_fast?
-      Leptris::XML::Native.fast_prefix(@c_address)
-    else
-      result = Leptris::XML::FFI.leptris_element_prefix(c_ptr)
-      result if result && !result.empty?
-    end
+    Leptris::XML::NativeSeam.element_prefix(self)
   end
 
   # The written qualified name — "foo:child" with a prefix, the
@@ -970,7 +969,7 @@ class Leptris::XML::Element < Leptris::XML::Node
   def namespace
     return @namespace if memo_hit?(@namespace_version)
     ensure_alive!
-    uri = Leptris::XML::FFI.leptris_element_namespace(c_ptr)
+    uri = Leptris::XML::NativeSeam.element_namespace(self)
     result =
       if uri.nil? || uri.empty?
         nil
@@ -978,9 +977,9 @@ class Leptris::XML::Element < Leptris::XML::Node
         # The resolved namespace is reached via this element's own
         # prefix, so carry it through: consumers that distinguish
         # {"p" => "urn:p"} from the default {"nil => "urn:p"} need it.
-        prefix = Leptris::XML::FFI.leptris_element_prefix(c_ptr)
-        prefix = nil if prefix.nil? || prefix.empty?
-        Leptris::XML::Namespace.new(self, uri, prefix: prefix)
+        pfx = prefix
+        pfx = nil if pfx.nil? || pfx.empty?
+        Leptris::XML::Namespace.new(self, uri, prefix: pfx)
       end
     if @document
       @namespace = result
@@ -1030,12 +1029,11 @@ class Leptris::XML::Element < Leptris::XML::Node
   def namespace_definitions
     return @namespace_definitions if memo_hit?(@namespace_definitions_version)
     ensure_alive!
-    count = Leptris::XML::FFI.leptris_element_namespace_count(c_ptr)
-    result = count.times.map do |i|
-      prefix = Leptris::XML::FFI.leptris_element_namespace_decl_prefix(c_ptr, i)
-      uri = Leptris::XML::FFI.leptris_element_namespace_decl_uri(c_ptr, i)
-      Leptris::XML::Namespace.new(self, uri, prefix: prefix)
-    end
+    result = Leptris::XML::NativeSeam
+      .element_namespace_definitions(self)
+      .each_slice(2).map do |prefix, uri|
+        Leptris::XML::Namespace.new(self, uri, prefix: prefix)
+      end
     if @document
       @namespace_definitions = result
       @namespace_definitions_version = @document.version
