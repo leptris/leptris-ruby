@@ -1648,6 +1648,13 @@ attach_function :leptris_parse_string,
         [:leptris_document, :int, :int, :pointer, :int], :pointer
       attach_function :leptris_c14n_canonicalize_subtree_ex,
         [:leptris_element, :int, :int, :pointer, :int], :pointer
+      # 1.10.23 (leptris#2499): the node-set C14N entry — exclusive mode
+      # with a visibility callback (doc, version, mode, inclusive_ns_prefixes,
+      # with_comments, visible, user_data). The audit gate requires every
+      # exported libleptris symbol attached.
+      attach_function :leptris_c14n_canonicalize_nodeset,
+        [:leptris_document, :int, :int, :pointer, :int, :pointer, :pointer],
+        :pointer
 
       attach_function :leptris_document_internal_subset,
         [:leptris_document], :leptris_doctype
