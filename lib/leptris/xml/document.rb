@@ -182,7 +182,7 @@ class Leptris::XML::Document
       unless recovering
         raise Leptris::XML::ParseError,
               "leptris_parse_string failed: " +
-              Leptris::XML::FFI.leptris_last_error.to_s
+              Leptris::XML::NativeSeam.last_error
       end
       doc = parse_recovering(xml, options)
     end
@@ -243,7 +243,7 @@ class Leptris::XML::Document
     if raw.null?
       raise Leptris::XML::ParseError,
         "leptris_parse_file failed: " +
-        Leptris::XML::FFI.leptris_last_error.to_s
+        Leptris::XML::NativeSeam.last_error
     end
     wrap(raw).tap { |doc| doc.readonly! if readonly }
   end
@@ -368,14 +368,13 @@ class Leptris::XML::Document
 
   def root
     raise Leptris::XML::UseAfterFreeError if @freed.state == :freed
-    return nil if c_ptr.nil?
+    return nil if @c_address.nil?
     # Version-stamped memo (TODO.perf/13): root changes only
     # through mutations that advance @version (root=, unlink) or
     # #free (which nils c_ptr above) — the entry point of every
     # pipeline stops paying FFI + wrap per call.
     return @root if @root_version == @version
-    ptr = Leptris::XML::FFI.leptris_document_root(c_ptr)
-    result = ptr.null? ? nil : Leptris::XML::Node.wrap(ptr, self)
+    result = Leptris::XML::NativeSeam.document_root(self)
     @root = result
     @root_version = @version
     result
@@ -782,10 +781,14 @@ class Leptris::XML::Document
     # the real release the engine deferred to it. #784: a source
     # that only ever donated copies has its absorb link released
     # first, so this call IS the real release (bounded retention).
-    unless c_ptr.nil?
-      ptr = c_ptr
-      release_absorb_link(ptr)
-      Leptris::XML::FFI.leptris_document_free(ptr)
+    # Native lane: unabsorb + free + lifetime-handle detach in one
+    # direct-ABI dispatch; FFI lane: the portable release block.
+    Leptris::XML::NativeSeam.release_document(self) do
+      unless c_ptr.nil?
+        ptr = c_ptr
+        release_absorb_link(ptr)
+        Leptris::XML::FFI.leptris_document_free(ptr)
+      end
     end
     @c_ptr = nil
     @c_address = nil
@@ -793,9 +796,6 @@ class Leptris::XML::Document
     # ruby#587: release the native identity cache at free time —
     # the wrapper set dies with the document, not at GC time.
     @native_cache = nil
-    # Detach the lifetime handle (TODO.perf/12): the memory is
-    # already released above — the GC-pass dfree must no-op.
-    Leptris::XML::Native.doc_handle_release(self) if defined?(Leptris::XML::NATIVE_FAST)
   end
 
   # Enable the first-party EXSLT-style extension pack on this
@@ -1041,7 +1041,7 @@ class Leptris::XML::Document
   # (names, content, children, attributes) since they can never go
   # stale. The C document is also frozen (advisory upstream). One-way.
   def readonly!
-    Leptris::XML::FFI.leptris_document_freeze(c_ptr)
+    Leptris::XML::NativeSeam.document_freeze(self)
     @readonly = true
     self
   end

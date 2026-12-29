@@ -17,7 +17,7 @@ class Leptris::XML::NodeSet
   # still one process-wide object with no per-result mint.
   module ResultReleaser
     def self.call(ptr)
-      Leptris::XML::FFI.leptris_xpath_result_free(ptr)
+      Leptris::XML::NativeSeam.xpath_result_free(ptr)
     end
   end
   private_constant :ResultReleaser
@@ -68,7 +68,7 @@ class Leptris::XML::NodeSet
 
   def length
     return @array.length if @array
-    @result_ptr ? Leptris::XML::FFI.leptris_xpath_result_count(@result_ptr) : 0
+    @result_ptr ? Leptris::XML::NativeSeam.xpath_result_count(@result_ptr) : 0
   end
   alias_method :size, :length
 
@@ -86,12 +86,8 @@ class Leptris::XML::NodeSet
     # inconsistently with an eager set.
     return to_a[idx] if idx.negative?
     if @result_ptr
-      ptr = Leptris::XML::FFI.leptris_xpath_result_get_node(@result_ptr, idx)
-      return nil if ptr.null?
-      Leptris::XML::Node.wrap(
-        ptr, @document,
-        result_value: text_item_value(
-          Leptris::XML::FFI.leptris_xpath_result_node_kind(@result_ptr, idx), idx))
+      return Leptris::XML::NativeSeam.xpath_result_at(
+        @document, @result_ptr, idx)
     end
   end
 
@@ -103,37 +99,19 @@ class Leptris::XML::NodeSet
   private :native_fast?
 
   def text_item_value(kind, index)
-    case kind
-    when Leptris::XML::FFI::XPATH_NODE_TEXT
-      Leptris::XML::FFI.leptris_xpath_result_node_value(@result_ptr, index)
-    when Leptris::XML::FFI::XPATH_NODE_ATTRIBUTE
-      # ruby#153: capture both faces — only the live result handle
-      # can serve an attribute node's name and value. moxml#679: the
-      # owner element rides along so prefix resolution has an anchor.
-      {
-        name: Leptris::XML::FFI.leptris_xpath_result_node_name(@result_ptr, index),
-        value: Leptris::XML::FFI.leptris_xpath_result_node_value(@result_ptr, index),
-        owner: Leptris::XML::FFI.leptris_xpath_result_node_owner(@result_ptr, index)
-      }
-    end
+    Leptris::XML::NativeSeam.result_item_value(@result_ptr, kind, index)
   end
   private :text_item_value
 
   # Per-index materialization for native results the C bulk face
   # defers (synthetic sequence/attribute kinds, compacted NULL
-  # slots). Reads every entry from the live result handle; the
-  # value capture for synthetic kinds happens while it is alive.
+  # slots). One direct-ABI dispatch per entry; synthetic value
+  # capture happens while the handle is alive.
   def materialize_per_index(n)
-    nodes = []
-    (0...n).each do |i|
-      ptr = Leptris::XML::FFI.leptris_xpath_result_get_node(@result_ptr, i)
-      next if ptr.null?
-      nodes << Leptris::XML::Node.wrap(
-        ptr, @document,
-        result_value: text_item_value(
-          Leptris::XML::FFI.leptris_xpath_result_node_kind(@result_ptr, i), i))
+    (0...n).filter_map do |i|
+      Leptris::XML::NativeSeam.xpath_result_at(
+        @document, @result_ptr, i)
     end
-    nodes
   end
   private :materialize_per_index
 

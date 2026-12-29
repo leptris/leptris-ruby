@@ -40,7 +40,7 @@ module Leptris::XML::RelaxNG
       raw = Leptris::XML::FFI.leptris_rng_parse(xml, xml.bytesize, nil)
       if raw.null?
         raise Leptris::XML::Error,
-          "schema parse failed: #{Leptris::XML::FFI.leptris_last_error}"
+          "schema parse failed: #{Leptris::XML::NativeSeam.last_error}"
       end
       new(Handle.new(raw))
     end
@@ -51,7 +51,7 @@ module Leptris::XML::RelaxNG
       raw = Leptris::XML::FFI.leptris_rng_parse_file(path.to_s, nil)
       if raw.null?
         raise Leptris::XML::Error,
-          "schema parse failed: #{Leptris::XML::FFI.leptris_last_error}"
+          "schema parse failed: #{Leptris::XML::NativeSeam.last_error}"
       end
       new(Handle.new(raw))
     end

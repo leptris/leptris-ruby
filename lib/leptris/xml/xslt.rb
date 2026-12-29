@@ -45,7 +45,7 @@ module Leptris::XML::XSLT
         stylesheet_xml.to_s, stylesheet_xml.to_s.bytesize)
       if raw.null?
         raise Leptris::XML::XPathError,
-          "stylesheet parse failed: #{Leptris::XML::FFI.leptris_last_error}"
+          "stylesheet parse failed: #{Leptris::XML::NativeSeam.last_error}"
       end
       new(Handle.new(raw))
     end
@@ -57,7 +57,7 @@ module Leptris::XML::XSLT
       raw = Leptris::XML::FFI.leptris_xslt_parse_file(path.to_s)
       if raw.null?
         raise Leptris::XML::XPathError,
-          "stylesheet parse failed: #{Leptris::XML::FFI.leptris_last_error}"
+          "stylesheet parse failed: #{Leptris::XML::NativeSeam.last_error}"
       end
       new(Handle.new(raw))
     end
@@ -88,7 +88,7 @@ module Leptris::XML::XSLT
       buffer&.free
       if raw.null?
         raise Leptris::XML::XPathError,
-          "transform failed: #{document.last_error || Leptris::XML::FFI.leptris_last_error}"
+          "transform failed: #{document.last_error || Leptris::XML::NativeSeam.last_error}"
       end
       Leptris::XML::Document.wrap(raw)
     end

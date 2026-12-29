@@ -3,6 +3,7 @@
 module Leptris
   module XML
     autoload :FFI, "leptris/xml/ffi"
+    autoload :NativeSeam, "leptris/xml/native_seam"
     autoload :Node, "leptris/xml/node"
     autoload :Element, "leptris/xml/element"
     autoload :Text, "leptris/xml/text"
@@ -158,7 +159,7 @@ module Leptris
       end
       if raw.null?
         raise Leptris::XML::ParseError,
-          "HTML parse failed: #{Leptris::XML::FFI.leptris_last_error}"
+          "HTML parse failed: #{Leptris::XML::NativeSeam.last_error}"
       end
       Leptris::XML::Document.wrap(raw)
     end

@@ -151,57 +151,15 @@ module Leptris::XML::Serialization
   # block/element children per the HTML element table, raw-text and
   # mixed content verbatim.
   def self.document_html(c_ptr, indent: 0, indent_text: nil)
-    if indent.to_i.zero? && indent_text.nil?
-      return Leptris::XML::FFI.read_owned_string(
-        Leptris::XML::FFI.leptris_document_serialize_html(c_ptr, nil))
-    end
-
-    opts, _encoding_anchor = build_options(indent: indent, no_decl: true)
-    ext = Leptris::XML::FFI::SerializeExtStruct.new
-    ext[:html_method] = 1
-    ext[:indent_html] = 1
-    unit_anchor = nil
-    if indent_text
-      unit_anchor = ::FFI::MemoryPointer.from_string(indent_text.to_s)
-      ext[:indent_unit] = unit_anchor
-    end
-    Leptris::XML::FFI.read_owned_string(
-      Leptris::XML::FFI.leptris_document_serialize_ext_sized(
-        c_ptr, opts.pointer, ext.pointer, ext.size))
+    Leptris::XML::NativeSeam.serialize_document_html(
+      c_ptr, indent: indent, indent_unit: indent_text)
   end
 
   # Element-level HTML mode through the ext serializer (the
   # html_method tri-state forces HTML regardless of the document
   # flavor).
-  HTML_METHOD_EXT = begin
-    ext = Leptris::XML::FFI::SerializeExtStruct.new
-    ext[:indent_text] = 0
-    ext[:indent_unit] = nil
-    ext[:expand_empty] = 0
-    ext[:html_method] = 1
-    ext
-  end
-  private_constant :HTML_METHOD_EXT
-
-  def self.html_method_ext
-    return HTML_METHOD_EXT if main_ractor?
-
-    ractor_local(:__leptris_html_method_ext__) do
-      ext = Leptris::XML::FFI::SerializeExtStruct.new
-      ext[:indent_text] = 0
-      ext[:indent_unit] = nil
-      ext[:expand_empty] = 0
-      ext[:html_method] = 1
-      ext
-    end
-  end
-  private_class_method :html_method_ext
-
   def self.element_html(c_ptr)
-    ext = html_method_ext
-    Leptris::XML::FFI.read_owned_string(
-      Leptris::XML::FFI.leptris_element_serialize_ext(
-        c_ptr, nil, ext.pointer))
+    Leptris::XML::NativeSeam.serialize_element_html(c_ptr)
   end
 
   def self.element_xml_default(c_ptr)
@@ -216,67 +174,18 @@ module Leptris::XML::Serialization
   # #882): empty elements emit <a></a> instead of <a/> — the
   # inverse of libxml2's XML_SAVE_NO_EMPTY, through the element
   # ext entry (the sized form keeps older ext allocations safe).
-  EXPAND_EMPTY_EXT = begin
-    ext = Leptris::XML::FFI::SerializeExtStruct.new
-    ext[:indent_text] = 0
-    ext[:indent_unit] = nil
-    ext[:expand_empty] = 1
-    ext
-  end
-  private_constant :EXPAND_EMPTY_EXT
-
-  def self.expand_empty_ext
-    return EXPAND_EMPTY_EXT if main_ractor?
-
-    ractor_local(:__leptris_expand_empty_ext__) do
-      ext = Leptris::XML::FFI::SerializeExtStruct.new
-      ext[:indent_text] = 0
-      ext[:indent_unit] = nil
-      ext[:expand_empty] = 1
-      ext
-    end
-  end
-  private_class_method :expand_empty_ext
-
   def self.element_xml_expand_empty(c_ptr)
-    opts = default_options
-    ext = expand_empty_ext
-    str_ptr = Leptris::XML::FFI.leptris_element_serialize_ext_sized(
-      c_ptr, opts.pointer, ext.pointer, ext.size)
-    Leptris::XML::FFI.read_owned_string(str_ptr)
+    Leptris::XML::NativeSeam.serialize_element_ext(c_ptr, expand_empty: true)
   end
 
   # Display-form document serialization (libleptris 1.9.9, #129):
   # the ext struct's indent_text hands ALL whitespace to the
   # formatter — text and mixed content indent too. Display-oriented:
   # the output is NOT guaranteed to round-trip byte-exactly.
-  INDENT_TEXT_EXT = begin
-    ext = Leptris::XML::FFI::SerializeExtStruct.new
-    ext[:indent_text] = 1
-    ext[:html_method] = -1
-    ext
-  end
-  private_constant :INDENT_TEXT_EXT
-
-  def self.indent_text_ext
-    return INDENT_TEXT_EXT if main_ractor?
-
-    ractor_local(:__leptris_indent_text_ext__) do
-      ext = Leptris::XML::FFI::SerializeExtStruct.new
-      ext[:indent_text] = 1
-      ext[:html_method] = -1
-      ext
-    end
-  end
-  private_class_method :indent_text_ext
-
   def self.to_xml_display(c_ptr, indent: 0, no_decl: false, encoding: nil)
-    opts, encoding_anchor = build_options(
-      indent: indent, no_decl: no_decl, encoding: encoding)
-    ext = indent_text_ext
-    str_ptr = Leptris::XML::FFI.leptris_document_serialize_ext_sized(
-      c_ptr, opts.pointer, ext.pointer, ext.size)
-    Leptris::XML::FFI.read_owned_string(str_ptr)
+    Leptris::XML::NativeSeam.serialize_document_ext(
+      c_ptr, indent: indent, no_decl: no_decl, encoding: encoding,
+      indent_text: true, html_method: -1)
   end
 
   # Indent-unit serialization (libleptris 1.9.22, #633 —
@@ -288,16 +197,10 @@ module Leptris::XML::Serialization
   # reach Nokogiri's repeat count.
   def self.to_xml_indent_unit(c_ptr, unit, indent: 0, no_decl: false,
                               encoding: nil)
-    opts, encoding_anchor = build_options(
-      indent: indent, no_decl: no_decl, encoding: encoding)
-    ext = Leptris::XML::FFI::SerializeExtStruct.new
-    unit_anchor = ::FFI::MemoryPointer.from_string(
-      indent.positive? ? unit.to_s * indent : unit.to_s)
-    ext[:indent_unit] = unit_anchor
-    ext[:html_method] = -1
-    str_ptr = Leptris::XML::FFI.leptris_document_serialize_ext_sized(
-      c_ptr, opts.pointer, ext.pointer, ext.size)
-    Leptris::XML::FFI.read_owned_string(str_ptr)
+    multiplied = indent.positive? ? unit.to_s * indent : unit.to_s
+    Leptris::XML::NativeSeam.serialize_document_ext(
+      c_ptr, indent: indent, no_decl: no_decl, encoding: encoding,
+      indent_unit: multiplied, html_method: -1)
   end
 
   # +ffi_function+ is a bound FFI function taking

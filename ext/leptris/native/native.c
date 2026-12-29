@@ -31,6 +31,7 @@ typedef const char *(*attr_fn)(void *, const char *);
 typedef size_t (*children_ex_fn)(void *, void **, int *, size_t);
 typedef int (*node_type_fn)(void *);
 typedef void *(*next_sibling_fn)(void *);
+typedef void *(*prev_sibling_fn)(void *);
 typedef void *(*parent_fn)(void *);
 typedef const char *(*elem_prefix_fn)(void *);
 typedef const char *(*elem_ns_fn)(void *);
@@ -39,8 +40,17 @@ typedef size_t (*xp_nodes_ex_fn)(void *, void **, int *, size_t);
 typedef int (*xp_node_kind_fn)(void *, int);
 typedef const char *(*xp_node_name_fn)(void *, int);
 typedef const char *(*xp_node_value_fn)(void *, int);
+typedef void *(*xp_node_get_fn)(void *, size_t);
+typedef int (*xp_bool_fn)(void *);
+typedef double (*xp_num_fn)(void *);
+typedef char *(*xp_str_fn)(void *);
+typedef const char *(*ns_decl_fn)(void *, size_t);
+typedef void *(*doc_root_fn)(void *);
+typedef int (*doc_freeze_fn)(void *);
 typedef size_t (*serialize_into_fn)(void *, char *, size_t, void *, void *);
 typedef char *(*serialize_ext_sized_fn)(void *, const void *, const void *, size_t);
+typedef char *(*serialize_ext_fn)(void *, const void *, const void *);
+typedef char *(*doc_serialize_html_fn)(void *, const void *);
 typedef int (*ns_count_fn)(void *);
 typedef void *(*attr_first_fn)(void *);
 typedef void *(*attr_next_fn)(void *);
@@ -70,19 +80,30 @@ static attr_fn f_attr;
 static children_ex_fn f_children_ex;
 static node_type_fn f_node_type;
 static next_sibling_fn f_next_sibling;
+static prev_sibling_fn f_prev_sibling;
 static parent_fn f_parent;
 static elem_prefix_fn f_elem_prefix;
 static elem_ns_fn f_elem_ns;
+static ns_decl_fn f_ns_decl_prefix, f_ns_decl_uri;
 static xp_count_fn f_xp_count;
 static xp_nodes_ex_fn f_xp_nodes_ex;
 static xp_node_kind_fn f_xp_node_kind;
 static xp_node_name_fn f_xp_node_name;
 static xp_node_value_fn f_xp_node_value;
+static xp_node_get_fn f_xp_node_get;
+static xp_bool_fn f_xp_bool;
+static xp_num_fn f_xp_num;
+static xp_str_fn f_xp_str;
+static doc_root_fn f_doc_root;
+static doc_freeze_fn f_doc_freeze;
 /* Optional face (engine 1.9.470+): the owner element of a synthetic
  * attribute/namespace result node. NULL on older engines — the bulk
  * materializer then leaves @parent nil, the pre-#679 behavior. */
 static void *(*f_xp_node_owner)(void *, size_t);
 static serialize_ext_sized_fn f_doc_serialize_xml;
+static serialize_ext_sized_fn f_elem_serialize_ext_sized;
+static serialize_ext_fn f_elem_serialize_ext;
+static doc_serialize_html_fn f_doc_serialize_html;
 static serialize_into_fn f_elem_serialize;
 static ns_count_fn f_elem_ns_count;
 static attr_first_fn f_attr_first;
@@ -317,19 +338,36 @@ static void resolve_symbols(const char *lib_path)
     f_children_ex = (children_ex_fn)lib_sym(h, "leptris_node_children_ex");
     f_node_type = (node_type_fn)lib_sym(h, "leptris_node_get_type");
     f_next_sibling = (next_sibling_fn)lib_sym(h, "leptris_node_next_sibling");
+    f_prev_sibling = (prev_sibling_fn)lib_sym(h, "leptris_node_previous_sibling");
     f_parent = (parent_fn)lib_sym(h, "leptris_node_parent");
     f_elem_prefix = (elem_prefix_fn)lib_sym(h, "leptris_element_prefix");
     f_elem_ns_count = (ns_count_fn)lib_sym(h, "leptris_element_namespace_count");
     f_elem_ns = (elem_ns_fn)lib_sym(h, "leptris_element_namespace");
+    f_ns_decl_prefix = (ns_decl_fn)lib_sym(
+        h, "leptris_element_namespace_decl_prefix");
+    f_ns_decl_uri = (ns_decl_fn)lib_sym(
+        h, "leptris_element_namespace_decl_uri");
     f_xp_count = (xp_count_fn)lib_sym(h, "leptris_xpath_result_count");
     f_xp_nodes_ex = (xp_nodes_ex_fn)lib_sym(h, "leptris_xpath_result_get_nodes_ex");
     f_xp_node_kind = (xp_node_kind_fn)lib_sym(h, "leptris_xpath_result_node_kind");
     f_xp_node_name = (xp_node_name_fn)lib_sym(h, "leptris_xpath_result_node_name");
     f_xp_node_value = (xp_node_value_fn)lib_sym(h, "leptris_xpath_result_node_value");
+    f_xp_node_get = (xp_node_get_fn)lib_sym(h, "leptris_xpath_result_get_node");
+    f_xp_bool = (xp_bool_fn)lib_sym(h, "leptris_xpath_result_boolean");
+    f_xp_num = (xp_num_fn)lib_sym(h, "leptris_xpath_result_number");
+    f_xp_str = (xp_str_fn)lib_sym(h, "leptris_xpath_result_string");
+    f_doc_root = (doc_root_fn)lib_sym(h, "leptris_document_root");
+    f_doc_freeze = (doc_freeze_fn)lib_sym(h, "leptris_document_freeze");
     f_xp_node_owner = (void *(*)(void *, size_t))lib_sym(
         h, "leptris_xpath_result_node_owner");
     f_doc_serialize_xml = (serialize_ext_sized_fn)lib_sym(
         h, "leptris_document_serialize_ext_sized");
+    f_elem_serialize_ext_sized = (serialize_ext_sized_fn)lib_sym(
+        h, "leptris_element_serialize_ext_sized");
+    f_elem_serialize_ext = (serialize_ext_fn)lib_sym(
+        h, "leptris_element_serialize_ext");
+    f_doc_serialize_html = (doc_serialize_html_fn)lib_sym(
+        h, "leptris_document_serialize_html");
     f_elem_serialize = (serialize_into_fn)lib_sym(h, "leptris_element_serialize_into");
     f_attr_first = (attr_first_fn)lib_sym(h, "leptris_element_first_attribute");
     f_attr_next = (attr_next_fn)lib_sym(h, "leptris_attribute_next");
@@ -416,7 +454,12 @@ static void resolve_symbols(const char *lib_path)
         !f_doc_serialize_xml || !f_elem_serialize || !f_attr_first ||
         !f_elem_ns_count || !f_elem_ns ||
         !f_attr_next || !f_attr_name || !f_attr_value ||
-        !f_node_line || !f_node_offset)
+        !f_node_line || !f_node_offset ||
+        !f_prev_sibling || !f_doc_root || !f_doc_freeze ||
+        !f_ns_decl_prefix || !f_ns_decl_uri || !f_xp_node_get ||
+        !f_xp_bool || !f_xp_num || !f_xp_str ||
+        !f_elem_serialize_ext_sized || !f_elem_serialize_ext ||
+        !f_doc_serialize_html)
         rb_raise(c_runtime_error, "libleptris symbols missing");
 }
 
@@ -2150,7 +2193,8 @@ static VALUE materialize_xp_entry(VALUE document, VALUE cache,
             rb_iv_set(node, "@parent", Qnil);
             rb_iv_set(node, "@structure_memoizable", Qtrue);
             rb_iv_set(node, "@native_fast", Qtrue);
-                rb_iv_set(node, "@pub_document", document);
+            rb_iv_set(node, "@addr_reads_fast", Qtrue);
+            rb_iv_set(node, "@pub_document", document);
             rb_iv_set(node, "@node_type", INT2FIX(0));
             rb_hash_aset(cache, key, node);
         }
@@ -2182,6 +2226,7 @@ static VALUE materialize_xp_entry(VALUE document, VALUE cache,
                         rb_iv_set(oparent, "@parent", Qnil);
                         rb_iv_set(oparent, "@structure_memoizable", Qtrue);
                         rb_iv_set(oparent, "@native_fast", Qtrue);
+                        rb_iv_set(oparent, "@addr_reads_fast", Qtrue);
                         rb_iv_set(oparent, "@pub_document", document);
                         rb_iv_set(oparent, "@node_type", INT2FIX(0));
                         rb_hash_aset(cache, okey, oparent);
@@ -2213,6 +2258,7 @@ static VALUE materialize_xp_entry(VALUE document, VALUE cache,
                 rb_iv_set(node, "@parent", Qnil);
                 rb_iv_set(node, "@structure_memoizable", Qtrue);
                 rb_iv_set(node, "@native_fast", Qtrue);
+                rb_iv_set(node, "@addr_reads_fast", Qtrue);
                 rb_iv_set(node, "@pub_document", document);
                 rb_iv_set(node, "@node_type", INT2FIX(nt));
                 rb_hash_aset(cache, key, node);
@@ -2531,7 +2577,8 @@ static VALUE nf_create_binding_element(VALUE self, VALUE document,
     rb_iv_set(node, "@parent", Qnil);
     rb_iv_set(node, "@structure_memoizable", Qtrue);
     rb_iv_set(node, "@native_fast", Qtrue);
-                rb_iv_set(node, "@pub_document", document);
+    rb_iv_set(node, "@pub_document", document);
+    rb_iv_set(node, "@addr_reads_fast", Qtrue);
     rb_iv_set(node, "@node_type", INT2FIX(0));
     cache = binding_cache_of(document);
     key = ULL2NUM((uint64_t)(uintptr_t)ptr);
@@ -2557,7 +2604,8 @@ static VALUE nf_create_binding_text(VALUE self, VALUE document,
     rb_iv_set(node, "@parent", Qnil);
     rb_iv_set(node, "@structure_memoizable", Qtrue);
     rb_iv_set(node, "@native_fast", Qtrue);
-                rb_iv_set(node, "@pub_document", document);
+    rb_iv_set(node, "@pub_document", document);
+    rb_iv_set(node, "@addr_reads_fast", Qtrue);
     rb_iv_set(node, "@node_type", INT2FIX(1));
     cache = binding_cache_of(document);
     key = ULL2NUM((uint64_t)(uintptr_t)ptr);
@@ -2594,6 +2642,7 @@ static VALUE nf_bulk_attr_faces(VALUE self, VALUE addr, VALUE element)
         rb_iv_set(a, "@name", k);
         rb_iv_set(a, "@value", v);
         rb_iv_set(a, "@element", element);
+        rb_iv_set(a, "@c_handle", ULL2NUM((uint64_t)(uintptr_t)attr));
         rb_hash_aset(faces, k, a);
         rb_hash_aset(values, k, v);
         attr = f_attr_next(attr);
@@ -4064,6 +4113,301 @@ static VALUE nf_doc_handle_release(VALUE self, VALUE document)
     return Qnil;
 }
 
+/* ---- Native faces for the remaining default-path FFI crossings
+ * (#787) ---------------------------------------------------------
+ * The binding's default lane reads nodes, XPath results, document
+ * state and namespace declarations through these address-based
+ * dispatch faces; the portable FFI surface stays the fallback for
+ * installs without the compiled bundle (ruby-platform gem without
+ * a compiler, LEPTRIS_NO_NATIVE=1). The Ruby seam calls them only
+ * when the native layer is loaded, so no NameError can reach a
+ * degraded install (#799). */
+static VALUE nf_last_error(VALUE self)
+{
+    const char *s;
+    (void)self;
+    s = f_last_err();
+    return s ? rb_utf8_str_new_cstr(s) : Qnil;
+}
+
+static VALUE nf_node_type(VALUE self, VALUE addr)
+{
+    (void)self;
+    return INT2FIX(f_node_type((void *)(uintptr_t)NUM2ULL(addr)));
+}
+
+/* Node navigation returns binding wrappers through wrap_addr_node
+ * so the identity cache, class dispatch and the @addr_reads_fast /
+ * @native_fast flags match the walk faces. */
+static VALUE nf_node_parent(VALUE self, VALUE document, VALUE addr)
+{
+    void *p;
+    (void)self;
+    resolve_binding_classes();
+    p = f_parent((void *)(uintptr_t)NUM2ULL(addr));
+    return p ? wrap_addr_node(document, p) : Qnil;
+}
+
+static VALUE nf_node_next_sibling(VALUE self, VALUE document, VALUE addr)
+{
+    void *p;
+    (void)self;
+    resolve_binding_classes();
+    p = f_next_sibling((void *)(uintptr_t)NUM2ULL(addr));
+    return p ? wrap_addr_node(document, p) : Qnil;
+}
+
+static VALUE nf_node_previous_sibling(VALUE self, VALUE document, VALUE addr)
+{
+    void *p;
+    (void)self;
+    resolve_binding_classes();
+    p = f_prev_sibling((void *)(uintptr_t)NUM2ULL(addr));
+    return p ? wrap_addr_node(document, p) : Qnil;
+}
+
+static VALUE nf_node_first_child(VALUE self, VALUE document, VALUE addr)
+{
+    void *p;
+    (void)self;
+    resolve_binding_classes();
+    p = f_first_child((void *)(uintptr_t)NUM2ULL(addr));
+    return p ? wrap_addr_node(document, p) : Qnil;
+}
+
+static VALUE nf_document_root(VALUE self, VALUE document)
+{
+    void *p;
+    (void)self;
+    resolve_binding_classes();
+    p = f_doc_root(doc_ptr_of(document));
+    return p ? wrap_addr_node(document, p) : Qnil;
+}
+
+static VALUE nf_freeze_binding_document(VALUE self, VALUE document)
+{
+    (void)self;
+    f_doc_freeze(doc_ptr_of(document));
+    return Qnil;
+}
+
+/* Explicit Document#free in one dispatch: unabsorb (when the
+ * engine carries the face), release, detach the TypedData handle so
+ * the GC-pass dfree no-ops. A nil @c_address (never materialized
+ * or already released) is a no-op. */
+static VALUE nf_free_binding_document(VALUE self, VALUE document)
+{
+    VALUE addr, handle;
+    void *doc;
+    (void)self;
+    addr = rb_ivar_get(document, id_iv_c_address);
+    doc = NIL_P(addr) ? NULL : (void *)(uintptr_t)NUM2ULL(addr);
+    if (doc) {
+        if (f_doc_unabsorb) f_doc_unabsorb(doc);
+        f_doc_free(doc);
+    }
+    handle = rb_ivar_get(document, id_iv_doc_handle);
+    if (handle != Qnil) {
+        struct doc_handle *h;
+        TypedData_Get_Struct(handle, struct doc_handle, &dh_type, h);
+        h->doc = NULL;
+    }
+    return Qnil;
+}
+
+static VALUE nf_result_type(VALUE self, VALUE addr)
+{
+    (void)self;
+    return INT2FIX(f_xp_type((void *)(uintptr_t)NUM2ULL(addr)));
+}
+
+static VALUE nf_result_count(VALUE self, VALUE addr)
+{
+    (void)self;
+    return SIZET2NUM(f_xp_count((void *)(uintptr_t)NUM2ULL(addr)));
+}
+
+static VALUE nf_result_boolean(VALUE self, VALUE addr)
+{
+    (void)self;
+    return f_xp_bool((void *)(uintptr_t)NUM2ULL(addr)) ? Qtrue : Qfalse;
+}
+
+static VALUE nf_result_number(VALUE self, VALUE addr)
+{
+    (void)self;
+    return DBL2NUM(f_xp_num((void *)(uintptr_t)NUM2ULL(addr)));
+}
+
+/* Owned char* scalar: copied under the GC-safe constructor, then
+ * released through leptris_free_string (the FFI seam's contract). */
+static VALUE nf_result_string(VALUE self, VALUE addr)
+{
+    char *s;
+    VALUE out;
+    (void)self;
+    s = f_xp_str((void *)(uintptr_t)NUM2ULL(addr));
+    if (!s) return Qnil;
+    out = rb_utf8_str_new_cstr(s);
+    f_free_str(s);
+    return out;
+}
+
+static VALUE nf_result_free(VALUE self, VALUE addr)
+{
+    void *r = (void *)(uintptr_t)NUM2ULL(addr);
+    (void)self;
+    if (r) f_xp_free(r);
+    return Qnil;
+}
+
+/* Indexed result entry -> binding wrapper: identity-cached exactly
+ * like Node.wrap, with the synthetic attribute/text value capture
+ * (owner anchor included). A deferred "other" kind routes through
+ * wrap_addr_node so the class dispatch matches Node.wrap. Qnil for
+ * a compacted/NULL slot. */
+static VALUE nf_result_at(VALUE self, VALUE document, VALUE result_val,
+                          VALUE index_val)
+{
+    void *result = (void *)(uintptr_t)NUM2ULL(result_val);
+    size_t idx = (size_t)NUM2ULL(index_val);
+    void *ptr;
+    int kind;
+    VALUE cache, key, cached, node;
+
+    (void)self;
+    resolve_binding_classes();
+    ptr = f_xp_node_get(result, idx);
+    if (!ptr) return Qnil;
+    cache = binding_cache_of(document);
+    key = ULL2NUM((uint64_t)(uintptr_t)ptr);
+    cached = rb_hash_aref(cache, key);
+    if (!NIL_P(cached) && rb_obj_is_kind_of(cached, c_b_node))
+        return cached;
+    kind = f_xp_node_kind(result, (int)idx);
+    node = materialize_xp_entry(document, cache, result, ptr, kind,
+                                (int)idx);
+    if (node == m_native_sentinel)
+        return wrap_addr_node(document, ptr);
+    if (kind != 0 && !NIL_P(node))
+        rb_hash_aset(cache, key, node);
+    return node;
+}
+
+static VALUE nf_fast_namespace(VALUE self, VALUE addr)
+{
+    const char *s;
+    (void)self;
+    s = f_elem_ns((void *)(uintptr_t)NUM2ULL(addr));
+    return s ? rb_utf8_str_new_cstr(s) : Qnil;
+}
+
+/* Own namespace declarations as flat [prefix, uri, ...] pairs —
+ * one crossing per element for Element#namespace_definitions. */
+static VALUE nf_fast_namespace_definitions(VALUE self, VALUE addr)
+{
+    void *node = (void *)(uintptr_t)NUM2ULL(addr);
+    size_t n, i;
+    VALUE out;
+    (void)self;
+    n = f_elem_ns_count(node);
+    out = rb_ary_new_capa((long)(2 * n));
+    for (i = 0; i < n; i++) {
+        const char *prefix = f_ns_decl_prefix(node, i);
+        const char *uri = f_ns_decl_uri(node, i);
+        rb_ary_push(out, prefix ? rb_utf8_str_new_cstr(prefix) : Qnil);
+        rb_ary_push(out, uri ? rb_utf8_str_new_cstr(uri) : Qnil);
+    }
+    return out;
+}
+
+/* Extended serialization option mirrors (types.h
+ * LeptrisSerializeExtOptions — fields appended in order, sized
+ * through sizeof so an older engine reads only what it knows). The
+ * layout is pinned by the parity specs against SerializeExtStruct. */
+struct serialize_ext_opts_mirror {
+    int indent_text;
+    const char *indent_unit;
+    int expand_empty;
+    int html_method;
+    int indent_html;
+};
+
+static VALUE take_owned_xml(char *xml)
+{
+    struct document_xml_result result;
+    if (!xml)
+        return rb_utf8_str_new_cstr("");
+    result.xml = xml;
+    return rb_ensure(document_xml_string, (VALUE)(uintptr_t)&result,
+                     document_xml_free, (VALUE)(uintptr_t)&result);
+}
+
+static VALUE nf_fast_document_xml_ext(VALUE self, VALUE addr, VALUE indent,
+                                      VALUE decl, VALUE encoding,
+                                      VALUE indent_text, VALUE indent_unit,
+                                      VALUE expand_empty, VALUE html_method,
+                                      VALUE indent_html)
+{
+    struct serialize_opts opts;
+    struct serialize_ext_opts_mirror ext;
+    (void)self;
+    opts.indent = NUM2INT(indent);
+    opts.xml_declaration = RTEST(decl) ? 1 : 0;
+    opts.encoding = NIL_P(encoding) ? NULL : StringValueCStr(encoding);
+    ext.indent_text = RTEST(indent_text) ? 1 : 0;
+    ext.indent_unit = NIL_P(indent_unit)
+                          ? NULL : StringValueCStr(indent_unit);
+    ext.expand_empty = RTEST(expand_empty) ? 1 : 0;
+    ext.html_method = NUM2INT(html_method);
+    ext.indent_html = RTEST(indent_html) ? 1 : 0;
+    return take_owned_xml(
+        f_doc_serialize_xml((void *)(uintptr_t)NUM2ULL(addr),
+                            &opts, &ext, sizeof(ext)));
+}
+
+static VALUE nf_fast_element_xml_ext(VALUE self, VALUE addr, VALUE indent,
+                                     VALUE decl, VALUE encoding,
+                                     VALUE indent_text, VALUE indent_unit,
+                                     VALUE expand_empty, VALUE html_method,
+                                     VALUE indent_html)
+{
+    struct serialize_opts opts;
+    struct serialize_ext_opts_mirror ext;
+    (void)self;
+    opts.indent = NUM2INT(indent);
+    opts.xml_declaration = RTEST(decl) ? 1 : 0;
+    opts.encoding = NIL_P(encoding) ? NULL : StringValueCStr(encoding);
+    ext.indent_text = RTEST(indent_text) ? 1 : 0;
+    ext.indent_unit = NIL_P(indent_unit)
+                          ? NULL : StringValueCStr(indent_unit);
+    ext.expand_empty = RTEST(expand_empty) ? 1 : 0;
+    ext.html_method = NUM2INT(html_method);
+    ext.indent_html = RTEST(indent_html) ? 1 : 0;
+    return take_owned_xml(
+        f_elem_serialize_ext_sized((void *)(uintptr_t)NUM2ULL(addr),
+                                   &opts, &ext, sizeof(ext)));
+}
+
+/* Element HTML (options NULL; html_method=1) — the unsized entry
+ * the FFI face used, with the full mirror struct in place. */
+static VALUE nf_fast_element_html(VALUE self, VALUE addr)
+{
+    struct serialize_ext_opts_mirror ext = {0, NULL, 0, 1, 0};
+    (void)self;
+    return take_owned_xml(
+        f_elem_serialize_ext((void *)(uintptr_t)NUM2ULL(addr),
+                             NULL, &ext));
+}
+
+/* Document HTML with default options: the native HTML mode entry. */
+static VALUE nf_fast_document_html(VALUE self, VALUE addr)
+{
+    (void)self;
+    return take_owned_xml(
+        f_doc_serialize_html((void *)(uintptr_t)NUM2ULL(addr), NULL));
+}
+
 /* The full Document.create in one dispatch: engine create,
  * binding wrapper (ivar-seeded, bypassing initialize), and the
  * lifetime handle. Returns Qnil when the engine refuses. */
@@ -4761,6 +5105,38 @@ static void leptris_native_setup(void)
                               nf_fast_document_xml, 4);
     rb_define_module_function(m_native, "fast_element_xml",
                               nf_fast_element_xml, 4);
+    rb_define_module_function(m_native, "last_error", nf_last_error, 0);
+    rb_define_module_function(m_native, "node_type", nf_node_type, 1);
+    rb_define_module_function(m_native, "node_parent", nf_node_parent, 2);
+    rb_define_module_function(m_native, "node_next_sibling",
+                              nf_node_next_sibling, 2);
+    rb_define_module_function(m_native, "node_previous_sibling",
+                              nf_node_previous_sibling, 2);
+    rb_define_module_function(m_native, "node_first_child",
+                              nf_node_first_child, 2);
+    rb_define_module_function(m_native, "document_root", nf_document_root, 1);
+    rb_define_module_function(m_native, "freeze_document",
+                              nf_freeze_binding_document, 1);
+    rb_define_module_function(m_native, "free_document",
+                              nf_free_binding_document, 1);
+    rb_define_module_function(m_native, "result_type", nf_result_type, 1);
+    rb_define_module_function(m_native, "result_count", nf_result_count, 1);
+    rb_define_module_function(m_native, "result_boolean", nf_result_boolean, 1);
+    rb_define_module_function(m_native, "result_number", nf_result_number, 1);
+    rb_define_module_function(m_native, "result_string", nf_result_string, 1);
+    rb_define_module_function(m_native, "result_free", nf_result_free, 1);
+    rb_define_module_function(m_native, "result_at", nf_result_at, 3);
+    rb_define_module_function(m_native, "fast_namespace", nf_fast_namespace, 1);
+    rb_define_module_function(m_native, "fast_namespace_definitions",
+                              nf_fast_namespace_definitions, 1);
+    rb_define_module_function(m_native, "fast_document_xml_ext",
+                              nf_fast_document_xml_ext, 9);
+    rb_define_module_function(m_native, "fast_element_xml_ext",
+                              nf_fast_element_xml_ext, 9);
+    rb_define_module_function(m_native, "fast_element_html",
+                              nf_fast_element_html, 1);
+    rb_define_module_function(m_native, "fast_document_html",
+                              nf_fast_document_html, 1);
 }
 
 /* MRI derives a C extension's init symbol from the require

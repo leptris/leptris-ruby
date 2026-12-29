@@ -1833,7 +1833,7 @@ attach_function :leptris_parse_string,
 
       def self.status_message(status)
         base = leptris_status_string(status).to_s
-        detail = leptris_last_error.to_s
+        detail = Leptris::XML::NativeSeam.last_error
         detail.empty? ? base : "#{base} (#{detail})"
       end
 

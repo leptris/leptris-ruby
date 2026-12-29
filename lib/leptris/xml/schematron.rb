@@ -42,7 +42,7 @@ module Leptris::XML::Schematron
         end
       if raw.null?
         raise Leptris::XML::Error,
-          "schema parse failed: #{Leptris::XML::FFI.leptris_last_error}"
+          "schema parse failed: #{Leptris::XML::NativeSeam.last_error}"
       end
       new(Handle.new(raw))
     end
@@ -58,7 +58,7 @@ module Leptris::XML::Schematron
         end
       if raw.null?
         raise Leptris::XML::Error,
-          "schema parse failed: #{Leptris::XML::FFI.leptris_last_error}"
+          "schema parse failed: #{Leptris::XML::NativeSeam.last_error}"
       end
       new(Handle.new(raw))
     end

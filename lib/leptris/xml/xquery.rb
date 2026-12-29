@@ -29,7 +29,7 @@ class Leptris::XML::XQuery
     raw = Leptris::XML::FFI.leptris_xquery_parse(query, query.bytesize)
     if raw.null?
       raise Leptris::XML::XPathError,
-        "query parse failed: #{Leptris::XML::FFI.leptris_last_error}"
+        "query parse failed: #{Leptris::XML::NativeSeam.last_error}"
     end
     new(query, Handle.new(raw))
   end
@@ -70,7 +70,7 @@ class Leptris::XML::XQuery
       end
     if result_ptr.null?
       raise Leptris::XML::XPathError,
-        Leptris::XML::FFI.leptris_last_error.to_s
+        Leptris::XML::NativeSeam.last_error
     end
     Leptris::XML::Searchable.wrap_xpath_result(context.document, result_ptr)
   end
