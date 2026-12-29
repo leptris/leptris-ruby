@@ -641,3 +641,39 @@ RSpec.describe "Leptris::XML::NativeNode unshadowed add_child_native face (moxml
     expect(root.method(:add_child_native).owner).to eq(Leptris::XML::NativeNode)
   end
 end
+
+# leptris-ruby#863 (moxml-ruby#863): a node reached through xpath (the
+# binding wrapper) and the same node through children() (a NativeNode)
+# must compare equal — otherwise sibling-identity lookups silently lose
+# the first match (relaton's editor query).
+RSpec.describe "Leptris::XML cross-lane node equality (#863)" do
+  let(:doc) do
+    Leptris::XML::Document.parse(
+      %q{<html><body><p>1</p><p class="c">2</p><p class="c">3</p></body></html>})
+  end
+  let(:native_children) { doc.native_node.children.select { |c| c.name == "body" } }
+  let(:body_native) { native_children.first }
+
+  it "equals a NativeNode from children() with the binding wrapper from xpath" do
+    from_xpath = doc.xpath("//p[@class='c']").first
+    from_native = body_native.children.find { |c| c.name == "p" && !c.attributes.empty? }
+    expect(from_xpath == from_native).to be(true)
+    expect(from_native == from_xpath).to be(true)
+  end
+
+  it "locates a node in a native children array by == (the moxml lookup)" do
+    from_xpath = doc.xpath("//p[@class='c']").first
+    siblings = body_native.children.to_a
+    idx = siblings.index { |child| child == from_xpath }
+    expect(idx).not_to be_nil
+    expect(siblings[idx].name).to eq("p")
+  end
+
+  it "is false across different nodes and non-nodes" do
+    first = doc.xpath("//p").first
+    second = doc.xpath("//p").last
+    expect(first == second).to be(false)
+    expect(first == "p").to be(false)
+    expect(first == nil).to be(false)
+  end
+end
