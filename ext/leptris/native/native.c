@@ -2050,9 +2050,25 @@ static VALUE bulk_xpath_array(VALUE document, void *result);
 
 static VALUE nf_bulk_xpath(VALUE self, VALUE document, VALUE result_ptr_val)
 {
+    void *result = (void *)(uintptr_t)NUM2ULL(result_ptr_val);
+    VALUE out;
+    long i, n;
+
     (void)self;
-    return bulk_xpath_array(document,
-                            (void *)(uintptr_t)NUM2ULL(result_ptr_val));
+    out = bulk_xpath_array(document, result);
+    /* leptris-ruby#808: the caller (NodeSet#each) adopts `out` as
+     * its materialized array when every row is a finished wrapper.
+     * A deferred synthetic kind (m_native_sentinel) or a compacted
+     * NULL slot (out shorter than the result count) answers Qnil
+     * so the caller runs its per-index Ruby path instead. */
+    n = RARRAY_LEN(out);
+    if (n != (long)f_xp_count(result))
+        return Qnil;
+    for (i = 0; i < n; i++) {
+        if (rb_ary_entry(out, i) == m_native_sentinel)
+            return Qnil;
+    }
+    return out;
 }
 
 /* TODO.perf/22: materialize AND free — the eager xpath path owns

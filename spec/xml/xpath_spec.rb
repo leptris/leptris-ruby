@@ -569,3 +569,51 @@ RSpec.describe "xpath per-call wrapper cost (leptris/leptris#2497)" do
     expect(doc.xpath("//name").first.content).to eq("a")
   end
 end
+
+# leptris-ruby#808: NodeSet#each adopts the C bulk_xpath array
+# directly when every row is a finished wrapper — the per-row Ruby
+# rebuild loop (equal? sentinel probe + push into a second array)
+# is gone; deferred kinds (synthetic attribute / sequence rows,
+# compacted NULL slots) answer nil from the C face and take the
+# per-index path.
+RSpec.describe "xpath NodeSet#each direct bulk adoption (leptris-ruby#808)" do
+  let(:doc) do
+    Leptris::XML.parse("<r>" + "<item id='i'>v</item>" * 400 + "</r>")
+  end
+
+  it "materializes a 400-row element result in a bounded number of objects" do
+    3.times { doc.xpath("//item").each { |_| } } # warm caches
+    GC.start
+    before = GC.stat(:total_allocated_objects)
+    5.times { doc.xpath("//item").each { |_| } }
+    per_call = (GC.stat(:total_allocated_objects) - before) / 5.0
+    # pre-fix 9.8: the rebuild loop's second array + per-row probe
+    # bookkeeping; post-fix 6.8 (result handle, NodeSet, lazy bits).
+    expect(per_call).to be < 8
+  end
+
+  it "serves every row of the adopted array in order with identity" do
+    set = doc.xpath("//item")
+    rows = set.to_a
+    expect(rows.size).to eq(400)
+    expect(rows.map(&:name).uniq).to eq(["item"])
+    expect(set[0]).to equal(rows.first)
+    expect(set.last).to equal(rows.last)
+    # one wrapper per address across evaluations (identity cache)
+    expect(doc.xpath("//item").to_a.first).to equal(rows.first)
+  end
+
+  it "keeps deferred attribute rows on the per-index path" do
+    rows = doc.xpath("//item/@id").to_a
+    expect(rows.size).to eq(400)
+    expect(rows).to all(be_a(Leptris::XML::ResultAttr))
+    expect(rows.first.name).to eq("id")
+    expect(rows.first.value).to eq("i")
+  end
+
+  it "keeps deferred sequence rows readable through #content" do
+    set = doc.xpath("(1, 2, 3)")
+    expect(set.map(&:content)).to eq(%w[1 2 3])
+    expect(set[1].content).to eq("2")
+  end
+end
