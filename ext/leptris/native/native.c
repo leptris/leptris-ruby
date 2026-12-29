@@ -3090,33 +3090,16 @@ static VALUE nn_prime_children_of(VALUE document, VALUE owner_klass,
                                                       rb_utf8_encoding())
                                 : Qnil;
             nn->name_ver = ver;
-            /* Shape (b) hydration (leptris-ruby#631): the attr
-             * packet rides the SAME crossing — the pairs face's
-             * exact output shape, served cache-first by the face
-             * afterwards. Zero attributes leaves the memo nil (the
-             * face's empty answer is cheap to recompute). */
-            size_t total = f_attr_pairs(c, NULL, NULL, NULL, 0);
-            if (total > 0) {
-                const char **anames = ALLOC_N(const char *, total);
-                const char **avalues = ALLOC_N(const char *, total);
-                size_t n2 = f_attr_pairs(c, anames, avalues, NULL, total);
-                VALUE flat = rb_ary_new_capa(2 * n2);
-                for (size_t i = 0; i < n2; i++) {
-                    rb_ary_push(flat, anames[i]
-                                          ? rb_enc_interned_str(
-                                                anames[i],
-                                                strlen(anames[i]),
-                                                rb_utf8_encoding())
-                                          : Qnil);
-                    rb_ary_push(flat, avalues[i]
-                                          ? rb_utf8_str_new_cstr(avalues[i])
-                                          : Qnil);
-                }
-                xfree(anames);
-                xfree(avalues);
-                nn->attrs_val = flat;
-                nn->attrs_ver = ver;
-            }
+            /* leptris-ruby#808: the attribute packet is NOT hydrated
+             * here. A cold walk that never lists an element's pairs
+             * (walk+read / children recursion read names, text and
+             * children only) paid the pairs crossing plus every
+             * value string per element ahead of any read. The pairs
+             * face (nf_attribute_pairs) keeps the cache-first read
+             * and its shape (b) write-back, so a consumer that DOES
+             * list pairs hydrates on first read and repeats stay
+             * memo-served — the memo lands the first time it is
+             * asked for, not for every element of the subtree. */
             nn->children_val = nn_prime_children_of(document, owner_klass,
                                                     c, ver);
             nn->children_ver = ver;
@@ -3124,29 +3107,17 @@ static VALUE nn_prime_children_of(VALUE document, VALUE owner_klass,
             /* leaf kinds: memo the name exactly as nn_name computes
              * it (f_elem_name answers "" for nameless kinds); their
              * (empty) children keep the fetch path, which
-             * memo-stores the same way. Shape (b): the leaf's
-             * CONTENT hydrates on the same crossing — nn_content's
-             * memo serves it afterwards with zero crossings. nil
-             * content stays uncached (nn_content's nil discipline). */
+             * memo-stores the same way. #808: leaf CONTENT is not
+             * hydrated here either — nn_content computes and
+             * memo-stores it on the first read, so a walk that never
+             * reads a leaf's content (the structural rows skip text
+             * nodes, element reads go through f_element_text) does
+             * not mint one string per text node ahead of the read. */
             const char *name = f_elem_name(c);
             nn->name_val = name ? rb_enc_interned_str(name, strlen(name),
                                                       rb_utf8_encoding())
                                 : Qnil;
             nn->name_ver = ver;
-            {
-                const char *cs = NULL;
-                switch (kind) {
-                case WS_NODE_TEXT:    cs = f_text_content(c);    break;
-                case WS_NODE_COMMENT: cs = f_comment_content(c); break;
-                case WS_NODE_CDATA:   cs = f_cdata_content(c);   break;
-                case WS_NODE_PI:      cs = f_pi_data(c);         break;
-                default:              cs = NULL;                 break;
-                }
-                if (cs) {
-                    nn->content_val = rb_utf8_str_new_cstr(cs);
-                    nn->content_ver = ver;
-                }
-            }
         }
         rb_ary_push(out, wrapper);
     }

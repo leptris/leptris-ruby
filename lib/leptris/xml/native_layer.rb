@@ -188,3 +188,20 @@ class Leptris::XML::Document
     element
   end
 end
+
+# leptris-ruby#863: a NativeNode and a binding Node wrapper can denote
+# the same C node (xpath results ride the binding wrappers, children()
+# rides the native layer). NativeNode is not a Node subclass, so give
+# it address-based equality against both kinds.
+class Leptris::XML::NativeNode
+  def ==(other)
+    return true if equal?(other)
+    if other.is_a?(Leptris::XML::NativeNode)
+      address == other.address
+    elsif other.is_a?(Leptris::XML::Node)
+      address == other.c_address
+    else
+      false
+    end
+  end
+end

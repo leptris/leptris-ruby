@@ -2,14 +2,16 @@
 
 require "spec_helper"
 
-# leptris-ruby#631 — shape (b): the subtree prime hydrates each
-# element's attribute packet and each leaf's content on the SAME
-# crossing, and the attribute_pairs face serves the hydration
-# cache-first (write-back memoizes cold captures too). The memo
+# leptris-ruby#631 / #808 — the subtree prime fills name +
+# children memos; attribute packets and leaf contents hydrate on
+# FIRST READ (#808: the eager prime hydrated them ahead of any
+# read, charging every cold walk thousands of unused strings).
+# The attribute_pairs face keeps its cache-first read and its
+# write-back (cold captures memoize on first call too), and
+# nn_content memoizes leaf content on first read. The memo
 # identity is the falsifiable proof: repeat reads answer the SAME
-# Ruby object only when a memo serves them — on main they were
-# fresh arrays every call.
-RSpec.describe "leptris hydrated walk (shape b)" do
+# Ruby object only when a memo serves them.
+RSpec.describe "leptris hydrated walk (read-time memo)" do
   let(:xml) do
     '<root a="1" b="2"><child x="y">text here</child>' \
       '<other/><!-- note --></root>'
@@ -24,7 +26,7 @@ RSpec.describe "leptris hydrated walk (shape b)" do
     doc
   end
 
-  it "serves attribute_pairs from the hydration (same object on repeat reads)" do
+  it "memoizes attribute_pairs on first read (same object on repeat reads)" do
     doc = registered_doc
     addr = doc.native_node.children.first.address
     a1 = Leptris::XML::Native.attribute_pairs(doc, addr)
@@ -33,7 +35,7 @@ RSpec.describe "leptris hydrated walk (shape b)" do
     expect(a1).to equal(a2)
   end
 
-  it "hydrates the root's own packet shape at depth one" do
+  it "answers the root's own packet shape at depth one (on-demand capture)" do
     doc = registered_doc
     addr = doc.native_node.address
     expect(Leptris::XML::Native.attribute_pairs(doc, addr))
@@ -56,9 +58,11 @@ RSpec.describe "leptris hydrated walk (shape b)" do
     expect(Leptris::XML::Native.attribute_pairs(doc, addr)).to eq(["x", "y"])
   end
 
-  it "hydrates leaf content so the first content read answers from the walk" do
+  it "answers leaf content on first read and memoizes it" do
     doc = registered_doc
     text = doc.native_node.children.first.children.first
-    expect(text.content).to eq("text here")
+    first = text.content
+    expect(first).to eq("text here")
+    expect(text.content).to equal(first)
   end
 end

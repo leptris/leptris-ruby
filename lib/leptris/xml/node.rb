@@ -795,6 +795,14 @@ class Leptris::XML::Node
   alias_method :clone, :dup
 
   def ==(other)
+    return true if equal?(other)
+    # A node crossing the native layer and one from the FFI wrapper are
+    # two Ruby objects for the SAME C node (Leptris::XML::NativeNode is
+    # not a Node subclass — leptris-ruby#863): compare the addresses.
+    if defined?(Leptris::XML::NativeNode) &&
+       other.is_a?(Leptris::XML::NativeNode)
+      return c_address == other.address
+    end
     return false unless other.is_a?(Leptris::XML::Node)
     c_ptr == other.c_ptr
   end
