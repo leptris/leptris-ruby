@@ -248,6 +248,16 @@ RSpec.describe "native face coverage (#787)" do
   end
 
   it "keeps the ported operations off the FFI surface on the native lane" do
+    # The probe prepends the watch list onto Leptris::XML::FFI, which
+    # ffi.rb freezes on aarch64-mingw-ucrt (Library#freeze — the Ractor
+    # redemption path for ffi's un-shareable Proc wrappers there). No
+    # probe can be installed on a frozen module: skip explicitly, naming
+    # the configuration (same contract as recover_fast_path_spec).
+    if Leptris::XML::FFI.frozen? || Leptris::XML::FFI.singleton_class.frozen?
+      skip "FFI surface watch skipped: Leptris::XML::FFI is frozen in " \
+           "this configuration (ffi.rb — Library#freeze on " \
+           "aarch64-mingw-ucrt), so the watch list cannot be prepended"
+    end
     expect(run_probe(NATIVE_ONLY_PROBE_787).strip).to eq("native-only")
   end
 end
