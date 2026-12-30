@@ -4,17 +4,20 @@
 # gem: compile libleptris (+ utf8proc) from the vendored
 # vendor-src/ trees via cmake, then build the native C extension
 # against nothing (dynamic_lookup — it dlopens the same library
-# the FFI layer loads). Graceful degradation is the contract:
-#   - no mkmf (JRuby): emit a no-op Makefile; the gem installs and
-#     runs on the vendored binaries / FFI (#160 path).
-#   - no cmake / build failure: warn and build only the extension;
-#     native_layer's resolve! falls back loudly to the FFI surface
-#     (vendored binaries or system library).
+# the FFI layer loads). The source gem ships NO prebuilt libleptris:
+#   - no mkmf (JRuby): emit a no-op Makefile; the FFI surface then
+#     needs a system / LEPTris_LIB_PATH libleptris (#160 path).
+#   - a failed engine build (cmake present + vendored sources) aborts
+#     the install with an actionable message (#833) — degrading
+#     silently installed a gem that raised LoadError on first require.
+#   - a missing cmake or vendored tree warns loudly; the system /
+#     LEPTris_LIB_PATH route remains possible.
 # Platform gems ship the same sources but never run this at
 # install (they carry no extensions) — recompile rights only.
 gem_root = File.expand_path("../../..", __dir__) # <gem>/ext/leptris/native
 lib_dir = File.join(gem_root, "lib")
 vendored = File.join(gem_root, "vendor-src")
+require File.expand_path("build_parallel", __dir__)
 
 # Only engines that genuinely build MRI C extensions attempt the
 # build. JRuby carries an mkmf STUB: require succeeds, but the
@@ -63,7 +66,7 @@ if !prebuilt && File.directory?(File.join(vendored, "libleptris")) &&
                "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON",
                "-DUTF8PROC_ENABLE_TESTING=OFF")
     sh_ok.call("cmake", "--build", u8_bld, "--config", "Release", "-j",
-               ENV.fetch("MAKEFLAGS", "-j4").split.first || "-j4")
+               LeptrisNativeBuild.parallel_level(ENV))
     sh_ok.call("cmake", "--install", u8_bld, "--prefix", u8_pre)
 
     eng_src = File.join(vendored, "libleptris")
@@ -89,7 +92,7 @@ if !prebuilt && File.directory?(File.join(vendored, "libleptris")) &&
                "-DCMAKE_PREFIX_PATH=#{u8_pre}",
                *origin_flags)
     sh_ok.call("cmake", "--build", eng_bld, "--config", "Release",
-               ENV.fetch("MAKEFLAGS", "-j4").split.first || "-j4")
+               "-j", LeptrisNativeBuild.parallel_level(ENV))
     built = Dir.glob(File.join(eng_bld, "**", "libleptris.{so,dylib,dll}")).first
     raise "libleptris build produced no shared library" unless built
     ext = File.extname(built)
@@ -102,12 +105,21 @@ if !prebuilt && File.directory?(File.join(vendored, "libleptris")) &&
     end
     puts "leptris: compiled libleptris from source into #{lib_dir}"
   rescue StandardError => e
-    warn "leptris: source build skipped (#{e.message}); the gem will " \
-         "load the vendored binary or system library instead"
+    # #833: the source gem ships NO prebuilt/vendored libleptris, so a
+    # failed engine build cannot degrade gracefully — the first
+    # require would raise LoadError. Fail the install now with an
+    # actionable message instead of installing an unusable gem.
+    warn "leptris: source build FAILED (#{e.message})"
+    warn "leptris: the source gem ships no prebuilt libleptris; install " \
+         "cmake and a C toolchain and retry, or use a platform gem, or " \
+         "point LEPTris_LIB_PATH / the system library path at a libleptris"
+    raise
   end
 else
-  warn "leptris: cmake or vendored sources unavailable — skipping the " \
-       "engine compile; vendored binaries / system library apply"
+  warn "leptris: cmake or vendored sources unavailable — the source gem " \
+       "ships no prebuilt libleptris; install cmake to build it from " \
+       "source, use a platform gem, or provide libleptris via " \
+       "LEPTris_LIB_PATH / the system library path"
 end
 
 # The bundle must load into ANY Ruby (not the building runner's):
@@ -178,6 +190,7 @@ if Gem.win_platform? && RUBY_PLATFORM !~ /mswin/
     Init_leptris_native_3_4
     Init_leptris_native_4_0
     Init_leptris_native_4_1
+    Init_leptris_native_4_2
   DEF
   win_def = " #{def_path.tr('/', '\\\\')}"
   $DLDFLAGS << win_def unless $DLDFLAGS.include?("native_exports.def")
