@@ -29,6 +29,10 @@ on:
         description: 'Version to release (x.y.z[.w], or major/minor/patch). Empty = current VERSION (tag + build only).'
         type: string
         required: false
+      publish_run_id:
+        description: 'Resume a publish: reuse the pkg-* gem artifacts of this existing release run id (bump + build are skipped). Used when a run built and verified every gem but its publish step failed. Empty = normal release.'
+        type: string
+        required: false
   # Auto-release: a version bump landing on main (the engine-sync ride PR
   # merge) IS the release decision — ship it. The bump job sees no
   # version change, tags main's head and builds from it.
@@ -61,6 +65,7 @@ jobs:
   # — leptris-ruby's release.yml — so the bump and the publish job
   # both live here; the shared build train runs with publish: false.
   bump:
+    if: github.event_name != 'workflow_dispatch' || inputs.publish_run_id == ''
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.release.outputs.sha }}
@@ -217,6 +222,7 @@ jobs:
   # called workflow claims the called workflow's file, not release.yml).
   build:
     needs: bump
+    if: github.event_name != 'workflow_dispatch' || inputs.publish_run_id == ''
     uses: leptris/.github/.github/workflows/native-gem-release.yml@main
     with:
       gem: leptris
@@ -226,24 +232,47 @@ jobs:
       publish: false
     secrets: inherit
 
+  # Also runs on a resume dispatch (publish_run_id): the bump + build jobs
+  # are skipped and the pkg-* artifacts are downloaded from the named run
+  # — the 1.10.27.0 run (52657851080) built and verified all 15 gems, then
+  # failed at configure-rubygems-credentials before the publish job moved
+  # into this caller (job_workflow_ref).
   publish:
     needs: [bump, build]
-    if: always() && !cancelled() && needs.bump.result == 'success' && needs.build.result == 'success'
+    if: >-
+      always() && !cancelled() &&
+      (
+        (needs.bump.result == 'success' && needs.build.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && inputs.publish_run_id != '')
+      )
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.bump.outputs.sha }}
+          ref: ${{ needs.bump.outputs.sha || github.sha }}
 
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.3'
 
       - uses: actions/download-artifact@v8
+        if: needs.build.result == 'success'
         with:
+          pattern: pkg-*
+          path: pkg
+          merge-multiple: true
+
+      - name: Download the gems built in the resumed run
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_run_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ inputs.publish_run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
           pattern: pkg-*
           path: pkg
           merge-multiple: true
@@ -251,6 +280,18 @@ jobs:
       - name: List the assembled gems
         shell: bash
         run: ls -la pkg/
+
+      - name: Resolve the release version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          v="${{ needs.bump.outputs.version }}"
+          if [ -z "$v" ]; then
+            v=$(ruby -e 'm = File.read("lib/leptris/version.rb").match(/VERSION\s*=\s*"([^"]+)"/); abort "no VERSION constant" unless m; print m[1]')
+          fi
+          echo "version=${v}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${v}" >> "$GITHUB_OUTPUT"
 
       - name: Configure RubyGems credentials (Trusted Publishing / OIDC)
         uses: rubygems/configure-rubygems-credentials@v2.1.0
@@ -296,8 +337,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.bump.outputs.version }}
-          TAG: ${{ needs.bump.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
