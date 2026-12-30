@@ -131,17 +131,31 @@ RSpec.describe "platform gem naming" do
     caller = YAML.load_file(
       File.expand_path("../.github/workflows/release.yml", __dir__)
     )
-    job = caller.dig("jobs", "release")
+
+    # The publish job lives in this caller (RubyGems Trusted Publishing
+    # matches the OIDC job_workflow_ref of the file that defines the
+    # job), so the shared build train is called with publish: false
+    # from the `build` job.
+    job = caller.dig("jobs", "build")
 
     expect(job["uses"]).to eq(
       "leptris/.github/.github/workflows/native-gem-release.yml@main"
     )
     with = job.fetch("with")
     expect(with.keys).to eq(
-      %w[gem engine_repo engine_version next_version ref publish]
+      %w[gem engine_repo engine_version ref publish]
     )
     expect(with["gem"]).to eq("leptris")
     expect(with["engine_repo"]).to eq("leptris/leptris")
+    expect(with["publish"]).to be(false)
+
+    # The publish job stays in this file: a job defined in a called
+    # workflow claims the called workflow's file as its
+    # job_workflow_ref and would miss the Trusted Publisher entry.
+    publish = caller.dig("jobs", "publish")
+    expect(publish).not_to be_nil
+    expect(publish["uses"]).to be_nil
+    expect(publish.dig("permissions", "id-token")).to eq("write")
 
     # no platform data rides the caller: the plan job reads supported.rb,
     # so the released set cannot drift from the packaging tasks' set
