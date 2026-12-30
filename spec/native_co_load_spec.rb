@@ -115,6 +115,16 @@ RSpec.describe "the gem-namespaced per-minor bundle naming (#793)" do
     end
   end
 
+  it "exports Init_leptris_native_4_2 for ruby-head (#833)" do
+    # A source-gem install on Ruby 4.2 compiles a 4_2 bundle; without
+    # the entry native_layer warned "undefined symbol:
+    # Init_leptris_native_4_2" and fell back to FFI.
+    src = File.read(File.join(repo, "ext/leptris/native/native.c"))
+    expect(src).to include("void Init_leptris_native_4_2(void) { leptris_native_setup(); }")
+    extconf = File.read(File.join(repo, "ext/leptris/native/extconf.rb"))
+    expect(extconf).to include("Init_leptris_native_4_2")
+  end
+
   it "does not export the colliding Init_native_<minor> stubs" do
     # yeptris's and teptris's bundles export Init_native_<minor>; a
     # shared name under RTLD_GLOBAL let the first-loaded gem's init

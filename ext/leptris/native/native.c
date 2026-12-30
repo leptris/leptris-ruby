@@ -5162,6 +5162,10 @@ LEPTRIS_INIT_EXPORT void Init_leptris_native_3_3(void) { leptris_native_setup();
 LEPTRIS_INIT_EXPORT void Init_leptris_native_3_4(void) { leptris_native_setup(); }
 LEPTRIS_INIT_EXPORT void Init_leptris_native_4_0(void) { leptris_native_setup(); }
 LEPTRIS_INIT_EXPORT void Init_leptris_native_4_1(void) { leptris_native_setup(); }
+/* Ruby 4.2 (ruby-head, #833): the source gem compiles a 4_2 bundle on
+ * ruby-head; without this entry its require warned "undefined symbol:
+ * Init_leptris_native_4_2" and fell back to FFI. */
+LEPTRIS_INIT_EXPORT void Init_leptris_native_4_2(void) { leptris_native_setup(); }
 
 /* The plain entry stays exported for the mkmf .def contract (see
  * the LEPTRIS_INIT_EXPORT note); the gem's own loader only ever
