@@ -27,7 +27,9 @@ class Leptris::XML::ParseOptions
   # Skip duplicate-attribute detection at parse time (libleptris
   # 1.9.272, Lane-18 round 18 Door A): duplicate attributes are
   # admitted silently — first wins for queries, no recover diag.
-  # For sources that cannot carry duplicates. Off by default.
+  # Since libleptris 1.10.27 (#2545) the default strict lane rejects
+  # duplicates (XML 1.0 Unique Att Spec, libxml2 parity); this flag
+  # remains the opt-out for sources that cannot carry duplicates.
   SKIP_DUP_DETECTION = Leptris::XML::FFI::LEPTRIS_PARSE_SKIP_DUP_DETECTION
 
   # Skip source-position bookkeeping (libleptris 1.9.272, Door A):
