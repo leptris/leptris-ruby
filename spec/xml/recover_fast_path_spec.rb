@@ -196,8 +196,6 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
     "whitespace runs inside attribute values" => "<r a='x\n\ty' b=\"  \" c='a  b'/>",
     "mixed content" => "<r>a<b/>c<d>e</d>f</r>",
     "multi-byte UTF-8 text and attribute" => "<r a='😀'>é中文 emoji 😀 ß</r>",
-    "duplicate attribute (tolerated identically by both lanes)" =>
-      "<r a='1' a='2'/>",
     "nesting 64 deep" => "<r>#{"<a>" * 64}#{"</a>" * 64}</r>",
     "200 siblings with attributes" =>
       (["<r>"] + Array.new(200) { |i| "<a id='#{i}'/>" } + ["</r>"]).join
@@ -211,6 +209,11 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
     "child closed by its parent's close" => "<r><a></r>",
     "unescaped < in text" => "<r>a < b</r>",
     "unescaped < and & in text with a stray close" => "<r>a < b</wrong></r>",
+    # engine 1.10.27 (#2545): XML 1.0 §3.1 WFC Unique Att Spec — the
+    # strict lane rejects a repeated attribute name ("Attribute a
+    # redefined"); the recover lane keeps first-wins and records the
+    # RECOVER diagnostic.
+    "duplicate attribute (strict lane rejects; recover keeps first-wins)" => "<r a='1' a='2'/>",
     "duplicate attribute plus a tag mismatch" => "<r a='1' a='2'><b></c></r>",
     "duplicate attribute plus an unclosed root" => "<r a='1' a='2'>",
     "second root element (extra content after the root)" => "<r/><s/>",
@@ -251,6 +254,9 @@ RSpec.describe "Document.parse: strict fast path first, recover as the fallback 
        [["Unescaped < not allowed in a text node", :fatal],
         ["Element r closed implicitly by </wrong>", :recoverable],
         ["Extra content at the end of the document", :recoverable]]],
+    "duplicate attribute (strict lane rejects; recover keeps first-wins)" =>
+      ['<?xml version="1.0"?><r a="1"/>',
+       [["Attribute a redefined", :recoverable]]],
     "duplicate attribute plus a tag mismatch" =>
       ['<?xml version="1.0"?><r a="1"><b/></r>',
        [["Attribute a redefined", :recoverable],
