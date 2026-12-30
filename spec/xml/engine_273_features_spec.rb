@@ -34,7 +34,12 @@ RSpec.describe "ParseOptions skip flags (engine 1.9.272)" do
 
   it "skipping dup detection admits duplicates with first-wins reads" do
     xml = '<r a="first" a="second">t</r>'
+    # Default parse recovers (recover: true) and keeps the first value;
+    # strict (recover: false) enforces the Unique Att Spec like libxml2
+    # since libleptris 1.10.27 (#2545).
     expect(Leptris::XML.parse(xml).root["a"]).to eq("first")
+    expect { Leptris::XML.parse(xml, recover: false) }
+      .to raise_error(Leptris::XML::ParseError, /redefined/)
     expect(Leptris::XML.parse(
       xml, options: Leptris::XML::ParseOptions.skip_dup_detection
     ).root["a"]).to eq("first")
