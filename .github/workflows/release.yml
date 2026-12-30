@@ -227,7 +227,7 @@ jobs:
     with:
       gem: leptris
       engine_repo: leptris/leptris
-      engine_version: '1.10.28'
+      engine_version: '1.10.29'
       ref: ${{ needs.bump.outputs.sha }}
       publish: false
     secrets: inherit
