@@ -75,17 +75,19 @@ class Leptris::XML::ParseOptions
   end
 
   # Streaming-path resolver (1.9.283, #1459): the iterparse / pull /
-  # recorder / SAX-IO faces consume exactly the two Door A opt-out
-  # bits — everything else on a ParseOptions is DOM-parse surface.
-  # Returns nil when no opt-out is set, so the flagless C twins
-  # keep their zero-flag default byte-parity.
+  # recorder / SAX-IO faces consume the two Door A opt-out bits and,
+  # since libleptris 1.10.31 (#2593), LEPTRIS_PARSE_DROP_WS_TEXT —
+  # the SAX feed applies the DOM areBlanks classification and emits
+  # empty CDATA sections as cdata("") events. Everything else on a
+  # ParseOptions is DOM-parse surface. Returns nil when no bit is set,
+  # so the flagless C twins keep their zero-flag default byte-parity.
   def self.stream_flags(options)
     return nil unless options
     unless options.is_a?(Leptris::XML::ParseOptions)
       raise ArgumentError, "options must be a Leptris::XML::ParseOptions"
     end
 
-    mask = SKIP_DUP_DETECTION | SKIP_SOURCE_POSITIONS
+    mask = SKIP_DUP_DETECTION | SKIP_SOURCE_POSITIONS | NOBLANKS
     flags = options.flags & mask
     flags.zero? ? nil : flags
   end

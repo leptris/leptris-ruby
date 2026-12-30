@@ -143,3 +143,64 @@ RSpec.describe "Document#root= cross-document adoption (#371)" do
     expect(doc.root.equal?(el)).to be(true)
   end
 end
+
+# libleptris 1.10.31 (#2593): LEPTRIS_PARSE_DROP_WS_TEXT reaches the
+# streaming faces through stream_flags; the SAX feed applies the DOM
+# areBlanks classification and emits empty CDATA sections as cdata("")
+# events.
+RSpec.describe "streaming DROP_WS_TEXT (1.10.31)" do
+  let(:noblanks) { Leptris::XML::ParseOptions.noblanks }
+
+  it "stream_flags forwards NOBLANKS and leaves DOM-only bits out" do
+    expect(Leptris::XML::ParseOptions.stream_flags(noblanks))
+      .to eq(Leptris::XML::ParseOptions::NOBLANKS)
+    combined = Leptris::XML::ParseOptions.new(
+      noblanks.flags | Leptris::XML::ParseOptions::SKIP_DUP_DETECTION
+    )
+    expect(Leptris::XML::ParseOptions.stream_flags(combined))
+      .to eq(Leptris::XML::ParseOptions::NOBLANKS |
+             Leptris::XML::ParseOptions::SKIP_DUP_DETECTION)
+    expect(Leptris::XML::ParseOptions.stream_flags(
+             Leptris::XML::ParseOptions.dtdattr)).to be_nil
+  end
+
+  it "pull with noblanks classifies blanks like the DOM parse" do
+    xml = %(<a>\n  <b>x</b>\n</a>)
+    events = Leptris::XML::Pull::Parser.parse(xml, options: noblanks)
+      .each.to_a
+    texts = events.select { |e| e.type == :text }.map(&:text)
+    expect(texts).to eq(["x"])
+    dom = Leptris::XML.parse(xml, options: noblanks)
+    expect(dom.root.children.select(&:text?)).to be_empty
+    expect(dom.root.first_element_child.content).to eq("x")
+  end
+
+  it "pull with noblanks keeps character-reference whitespace" do
+    xml = %(<a><b/>&#32;<c/></a>)
+    events = Leptris::XML::Pull::Parser.parse(xml, options: noblanks)
+      .each.to_a
+    texts = events.select { |e| e.type == :text }.map(&:text)
+    expect(texts).to eq([" "])
+    dom = Leptris::XML.parse(xml, options: noblanks)
+    expect(dom.root.children.select(&:text?).map(&:content)).to eq([" "])
+  end
+
+  it "SAX recorder with noblanks emits empty CDATA and drops its blanks" do
+    recorder = Leptris::XML::SAX::Recorder.open(options: noblanks)
+    begin
+      recorder.feed(%(<a>\n<![CDATA[]]>\n</a>), final: true)
+      chars = []
+      cdata = []
+      recorder.each_event(:characters, :cdata) do |kind, _name, text, *|
+        case kind
+        when :characters then chars << text
+        when :cdata then cdata << text
+        end
+      end
+      expect(chars).to eq([])
+      expect(cdata).to eq([""])
+    ensure
+      recorder.free
+    end
+  end
+end
