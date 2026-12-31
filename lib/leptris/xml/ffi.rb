@@ -1780,6 +1780,11 @@ attach_function :leptris_parse_string,
       LEPTRIS_PARSE_KEEP_ENTITY_REFS = 4
       LEPTRIS_PARSE_SKIP_DUP_DETECTION = 8
       LEPTRIS_PARSE_SKIP_SOURCE_POSITIONS = 16
+      # leptris#2607: C-side strict XML 1.0/1.1 + Namespaces in XML 1.0
+      # well-formedness pre-validation (unbound prefixes, reserved
+      # xml/xmlns declarations, duplicate expanded-name attributes,
+      # QName/NCName lexical rules, illegal characters).
+      LEPTRIS_PARSE_STRICT_WF = 512
       NODE_DOCTYPE = 5
       NODE_ATTRIBUTE = 6
 
