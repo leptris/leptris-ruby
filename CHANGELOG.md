@@ -181,6 +181,19 @@
   2.10-2.21 -> 1.96-2.00 us/iter (ox 2.0 / 2.8 us/iter, so parse
   ~1.5x ox, parse+generate ~1.4x ox on this host); gates in
   `spec/xml/small_document_fixed_cost_spec.rb`.
+- **SAX transport event fast paths (leptris-ruby#2604).** The native
+  SAX callbacks now share one frozen empty attrs Array across
+  attribute-less `start_element` events (no Array allocation per
+  event; attribute-bearing starts still get a fresh mutable pair
+  array, pre-sized), and `end_element` hands back the same String
+  object `start_element` received (the transport keeps a LIFO stack
+  of the start-tag name Strings; a handler that mutated the String in
+  place gets a fresh, correct end-tag name instead). Interleaved
+  CPU-time A/B on the canonical 281-byte fixture with the serialbench
+  `StreamingHandler` shape (Ruby 4.0.7 arm64-darwin, loaded host):
+  `parse_streaming` 9.87 -> 9.42 us/iter fresh parser, 8.87 -> 8.43
+  us/iter warm parser (ox `sax_parse` 7.9-8.1 us/iter); gates in
+  `spec/xml/sax_dispatch_fast_path_spec.rb`.
 
 ### Fixed
 

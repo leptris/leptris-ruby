@@ -5549,9 +5549,25 @@ static ID id_sax_start_document, id_sax_end_document, id_sax_start_element,
     id_sax_end_element, id_sax_characters, id_sax_comment, id_sax_cdata,
     id_sax_pi, id_sax_start_prefix, id_sax_end_prefix, id_sax_error;
 
+/* #2604: shared frozen empty attrs array for attribute-less start
+ * events (the overwhelmingly common shape). Created once at setup;
+ * a frozen empty Array is Ractor-shareable, so the static is safe to
+ * read from any Ractor. Handlers that mutate the attrs argument (the
+ * pre-#2604 contract passed a fresh array) now see a FrozenError —
+ * the SAX handler contract is read-only. */
+static VALUE sax_empty_attrs;
+
 struct sax_ctx {
     VALUE handler;
     unsigned kinds;
+    /* LIFO stack of the start_element name Strings (Ruby Array, so the
+     * GC keeps them alive and the C stack scan marks the array
+     * itself): end_element hands back the same String object instead
+     * of minting a second copy of the tag name. The content is
+     * re-checked against the engine's name before reuse, so a handler
+     * that mutated the String in place still gets the true name at
+     * close. */
+    VALUE names;
 };
 
 static VALUE sax_utf8_str(const char* s)
@@ -5585,16 +5601,23 @@ static void sax_cb_start_element(void* ud, const char* name,
 {
     struct sax_ctx* c = ud;
     VALUE n = rb_utf8_str_new_cstr(name);
+    rb_ary_push(c->names, n);
     if (c->kinds & SK_START_1ARG) {
         rb_funcall(c->handler, id_sax_start_element, 1, n);
         return;
     }
-    VALUE pairs = rb_ary_new();
-    if (attrs) {
-        for (size_t i = 0; attrs[i]; i += 2)
+    VALUE pairs;
+    if (!attrs || !attrs[0]) {
+        pairs = sax_empty_attrs;
+    } else {
+        size_t np = 0;
+        while (attrs[np * 2]) np++;
+        pairs = rb_ary_new_capa((long)np);
+        for (size_t i = 0; i < np; i++) {
             rb_ary_push(pairs, rb_assoc_new(
-                rb_utf8_str_new_cstr(attrs[i]),
-                rb_utf8_str_new_cstr(attrs[i + 1])));
+                rb_utf8_str_new_cstr(attrs[i * 2]),
+                rb_utf8_str_new_cstr(attrs[i * 2 + 1])));
+        }
     }
     rb_funcall(c->handler, id_sax_start_element, 2, n, pairs);
 }
@@ -5602,8 +5625,22 @@ static void sax_cb_start_element(void* ud, const char* name,
 static void sax_cb_end_element(void* ud, const char* name)
 {
     struct sax_ctx* c = ud;
-    rb_funcall(c->handler, id_sax_end_element, 1,
-               rb_utf8_str_new_cstr(name));
+    VALUE n = Qnil;
+    if (RARRAY_LEN(c->names) > 0) {
+        VALUE top = rb_ary_pop(c->names);
+        if (RB_TYPE_P(top, T_STRING)) {
+            long tl = RSTRING_LEN(top);
+            size_t nl = strlen(name);
+            /* Reuse the start_element name String only when it still
+             * carries the engine's bytes (a handler that mutated the
+             * String in place gets a fresh, correct one instead). */
+            if ((size_t)tl == nl &&
+                memcmp(RSTRING_PTR(top), name, nl) == 0)
+                n = top;
+        }
+    }
+    if (n == Qnil) n = rb_utf8_str_new_cstr(name);
+    rb_funcall(c->handler, id_sax_end_element, 1, n);
 }
 
 static void sax_cb_characters(void* ud, const char* text, size_t len)
@@ -5691,6 +5728,7 @@ static VALUE nf_sax_parse(VALUE self, VALUE handler, VALUE kinds,
     (void)self;
     c.handler = handler;
     c.kinds = NUM2UINT(kinds);
+    c.names = rb_ary_new();
     sax_handler_fill(&h, &c);
     rc = f_sax_parse(RSTRING_PTR(string), RSTRING_LEN(string), &h, &c);
     return INT2NUM(rc);
@@ -5710,6 +5748,7 @@ static void sax_parser_mark(void* p)
 {
     struct sax_parser_obj* o = p;
     rb_gc_mark(o->c.handler);
+    rb_gc_mark(o->c.names);
 }
 
 static void sax_parser_free(void* p)
@@ -5739,6 +5778,7 @@ static VALUE nf_sax_parser_create(VALUE self, VALUE handler, VALUE kinds)
     o = ALLOC(struct sax_parser_obj);
     o->c.handler = handler;
     o->c.kinds = NUM2UINT(kinds);
+    o->c.names = rb_ary_new();
     o->skip_flags = 0;
     o->flags_applied = 0;
     sax_handler_fill(&o->h, &o->c);
@@ -5991,6 +6031,10 @@ static void leptris_native_setup(void)
     id_sax_start_prefix = rb_intern("start_prefix_mapping");
     id_sax_end_prefix = rb_intern("end_prefix_mapping");
     id_sax_error = rb_intern("error");
+    sax_empty_attrs = rb_obj_freeze(rb_ary_new());
+    /* A static C global is invisible to the GC — pin the shared
+     * frozen empty attrs array (leptris-ruby#2604). */
+    rb_gc_register_mark_object(sax_empty_attrs);
     c_sax_parser = rb_define_class_under(m_native, "SaxParser",
                                          c_object);
     rb_define_module_function(m_native, "sax_parse", nf_sax_parse, 3);
