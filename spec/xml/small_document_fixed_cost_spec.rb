@@ -175,4 +175,39 @@ RSpec.describe "small-document binding fixed cost" do
       expect(document.to_xml(indent: 2)).to include("    <host>localhost</host>")
     end
   end
+
+  describe "strict parse fast lane" do
+    it "returns the same serialization as the general lane" do
+      fast = Leptris::XML.parse(SMALL_DOC, recover: false)
+      general = Leptris::XML::Document.parse(SMALL_DOC, recover: true)
+      expect(fast.class).to eq(general.class)
+      expect(fast.to_xml(indent: 2)).to eq(general.to_xml(indent: 2))
+      expect(fast.readonly?).to be false
+    end
+
+    it "honours readonly:" do
+      doc = Leptris::XML.parse(SMALL_DOC, recover: false, readonly: true)
+      expect(doc.readonly?).to be true
+    end
+
+    it "raises ParseError on malformed input with the engine detail" do
+      expect { Leptris::XML.parse("<a>", recover: false) }
+        .to raise_error(Leptris::XML::ParseError,
+                        /leptris_parse_string failed: XML parse error/)
+    end
+
+    it "keeps the per-parse allocation count bounded" do
+      Leptris::XML.parse(SMALL_DOC, recover: false)
+      GC.start
+      GC.disable
+      before = GC.stat(:total_allocated_objects)
+      10.times { Leptris::XML.parse(SMALL_DOC, recover: false) }
+      per_parse = (GC.stat(:total_allocated_objects) - before) / 10.0
+      GC.enable
+      # Wrapper + Freed struct + TypedData handle (+ the occasional
+      # VM-side bookkeeping object); the pre-#2604 path also crossed
+      # the options/parse_strict/tap layers.
+      expect(per_parse).to be <= 6
+    end
+  end
 end

@@ -216,6 +216,9 @@ static VALUE c_sax_parser;
 static ID id_iv_c_address, id_iv_native_cache, id_iv_binding_cache;
 static ID id_iv_token_cache;
 static ID id_iv_version, id_iv_readonly, id_address;
+/* #2604: wrapper-builder ivar names interned once — rb_iv_set(str)
+ * interns the name on every call. */
+static ID id_iv_freed, id_iv_c_ptr;
 static ID id_iv_nn_content, id_iv_nn_content_ver;
 static ID id_iv_nn_attrs, id_iv_nn_attrs_ver;
 static ID id_child_klasses;
@@ -4670,13 +4673,15 @@ static VALUE build_binding_document(void *doc)
     new_doc = rb_obj_alloc(c_b_document);
     /* @c_ptr stays nil: the lazy c_ptr accessor mints the
      * FFI::Pointer only when an FFI-seam caller needs it (native
-     * faces ride @c_address) — one object less per parsed document. */
-    rb_iv_set(new_doc, "@c_ptr", Qnil);
-    rb_iv_set(new_doc, "@c_address", doc_addr);
+     * faces ride @c_address) — one object less per parsed document.
+     * All wrapper ivars use pre-interned IDs (#2604): rb_iv_set
+     * interns its name on every call. */
+    rb_ivar_set(new_doc, id_iv_c_ptr, Qnil);
+    rb_ivar_set(new_doc, id_iv_c_address, doc_addr);
     freed = rb_funcall(c_b_freed, id_freed_new, 1, ID2SYM(id_alive));
-    rb_iv_set(new_doc, "@freed", freed);
-    rb_iv_set(new_doc, "@readonly", Qfalse);
-    rb_iv_set(new_doc, "@version", INT2FIX(0));
+    rb_ivar_set(new_doc, id_iv_freed, freed);
+    rb_ivar_set(new_doc, id_iv_readonly, Qfalse);
+    rb_ivar_set(new_doc, id_iv_version, INT2FIX(0));
     handle = TypedData_Make_Struct(c_doc_handle, struct doc_handle,
                                    &dh_type, h);
     h->doc = doc;
@@ -5124,13 +5129,14 @@ static VALUE nf_create_binding_document(VALUE self)
         return Qnil;
     addr = ULL2NUM((uint64_t)(uintptr_t)doc);
     document = rb_obj_alloc(c_b_document);
-    rb_iv_set(document, "@c_ptr",
-              rb_funcall(c_ffi_pointer, id_ptr_new, 1, addr));
-    rb_iv_set(document, "@c_address", addr);
+    /* Same shape as build_binding_document (#2604): @c_ptr lazy,
+     * pre-interned ivar IDs. */
+    rb_ivar_set(document, id_iv_c_ptr, Qnil);
+    rb_ivar_set(document, id_iv_c_address, addr);
     freed = rb_funcall(c_b_freed, id_freed_new, 1, ID2SYM(id_alive));
-    rb_iv_set(document, "@freed", freed);
-    rb_iv_set(document, "@readonly", Qfalse);
-    rb_iv_set(document, "@version", INT2FIX(0));
+    rb_ivar_set(document, id_iv_freed, freed);
+    rb_ivar_set(document, id_iv_readonly, Qfalse);
+    rb_ivar_set(document, id_iv_version, INT2FIX(0));
     handle = TypedData_Make_Struct(c_doc_handle, struct doc_handle,
                                    &dh_type, h);
     h->doc = doc;
@@ -5598,6 +5604,8 @@ static void leptris_native_setup(void)
     id_iv_node_type = rb_intern("@node_type");
     id_iv_version = rb_intern("@version");
     id_iv_readonly = rb_intern("@readonly");
+    id_iv_freed = rb_intern("@freed");
+    id_iv_c_ptr = rb_intern("@c_ptr");
     id_address = rb_intern("address");
     id_iv_nn_content = rb_intern("@nn_content");
     id_iv_nn_content_ver = rb_intern("@nn_content_ver");
