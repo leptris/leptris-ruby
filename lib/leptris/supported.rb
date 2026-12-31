@@ -32,6 +32,7 @@ module Leptris
       arm-linux-gnu arm-linux-musl
       powerpc64le-linux-gnu
       s390x-linux-gnu s390x-linux-musl
+      riscv64-linux-gnu
       x86_64-darwin arm64-darwin
       x64-mingw32 x64-mingw-ucrt aarch64-mingw-ucrt
     ].freeze
@@ -54,6 +55,9 @@ module Leptris
     #     Init_native_<minor> symbol with dllexport at the source level).
     #   aarch64-mingw-ucrt: 3.4/4.0/4.1 — Ruby 3.3 is unavailable on the
     #     windows-11-arm runner.
+    #   riscv64-linux-gnu: 3.3 only. No official ruby image serves
+    #     riscv64; the shared train builds this leg from debian:trixie's
+    #     distro ruby (3.3) under qemu (leptris/.github#1 union list).
     #
     # THE WINDOWS 4.1 DECISION (leptris/.github#1 acceptance criterion
     # "a documented decision on Windows 4.1 native bundles"): the
@@ -68,7 +72,8 @@ module Leptris
     MINORS_BY_PLATFORM = {
       "x64-mingw32" => %w[3.3 3.4 4.0 4.1],
       "x64-mingw-ucrt" => %w[3.3 3.4 4.0 4.1],
-      "aarch64-mingw-ucrt" => %w[3.4 4.0 4.1]
+      "aarch64-mingw-ucrt" => %w[3.4 4.0 4.1],
+      "riscv64-linux-gnu" => %w[3.3]
     }.freeze
 
     # The max GLIBC_2.X symbol version a packed gnu platform gem may bind
@@ -90,12 +95,16 @@ module Leptris
     # list): its cells ride the trixie images (glibc 2.41) for 3.2+ and
     # bookworm for 3.1, so its floor is the build family's ceiling until
     # the first shared run measures the real binding.
+    #
+    # riscv64-linux-gnu is NEW with this migration too: built from
+    # debian:trixie's distro ruby (glibc 2.41), so its floor is 41.
     GLIBC_FLOORS = {
       "x86_64-linux-gnu" => 34,
       "aarch64-linux-gnu" => 34,
       "arm-linux-gnu" => 34,
       "powerpc64le-linux-gnu" => 34,
-      "s390x-linux-gnu" => 41
+      "s390x-linux-gnu" => 41,
+      "riscv64-linux-gnu" => 41
     }.freeze
 
     # The canonical RubyGems platform names this gem publishes.

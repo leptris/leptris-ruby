@@ -55,6 +55,17 @@ RSpec.describe "platform gem naming" do
     expect(platforms).to include("s390x-linux-gnu", "s390x-linux-musl")
   end
 
+  # leptris/.github#1 acceptance: the platform matrix covers the union
+  # the leptris-org gems ship — both s390x flavors AND riscv64-linux-gnu.
+  # No official ruby image serves riscv64; the shared train builds it
+  # from debian:trixie's distro ruby (3.3), whose glibc is 2.41 — so
+  # riscv64 ships the 3.3 bundle only, under a 2.41 floor.
+  it "ships riscv64-linux-gnu for the trixie distro ruby (3.3)" do
+    expect(platforms).to include("riscv64-linux-gnu")
+    expect(Leptris::Supported.minors_for("riscv64-linux-gnu")).to eq(%w[3.3])
+    expect(Leptris::Supported.glibc_floor_for("riscv64-linux-gnu")).to eq(41)
+  end
+
   it "declares a non-empty minor set per platform" do
     platforms.each do |platform|
       minors = Leptris::Supported.minors_for(platform)
@@ -164,5 +175,20 @@ RSpec.describe "platform gem naming" do
     rakefile = File.read(File.expand_path("../Rakefile", __dir__))
     pin = rakefile[/LIBLEPTRIS_VERSION\s*=\s*"([^"]+)"/, 1]
     expect(with["engine_version"]).to eq(pin)
+  end
+
+  # The dry-run rehearsal lane builds the SAME engine pin as the release
+  # caller: it drifted (1.10.25 while release.yml moved on), rehearsing
+  # an engine nobody ships.
+  it "rehearses the same engine pin in the dry-run lane" do
+    dryrun = YAML.load_file(
+      File.expand_path("../.github/workflows/release-dryrun.yml", __dir__)
+    )
+    with = dryrun.dig("jobs", "release", "with")
+    rakefile = File.read(File.expand_path("../Rakefile", __dir__))
+    pin = rakefile[/LIBLEPTRIS_VERSION\s*=\s*"([^"]+)"/, 1]
+    expect(with["engine_version"]).to eq(pin)
+    expect(with["engine_repo"]).to eq("leptris/leptris")
+    expect(with["publish"]).to be(false)
   end
 end
