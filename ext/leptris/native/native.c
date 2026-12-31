@@ -249,7 +249,7 @@ static ID id_iv_pub_document, id_iv_addr_reads_fast, id_iv_node_type;
 static VALUE c_moxml_node_set;
 static VALUE m_moxml_node;
 static ID id_children_generation, id_doc_state_stamp;
-static ID id_children_ruby, id_text_ruby, id_each_ruby;
+static ID id_children_ruby, id_elements_ruby, id_text_ruby, id_each_ruby;
 static ID id_nodes, id_iv_parent_node, id_iv_prewrapped, id_iv_adopted_gen;
 static void check_status_c(int st);
 
@@ -273,6 +273,14 @@ struct native_node {
      * memo) — treat it as read-only, like an interned String. */
     VALUE name_val, name_ver;
     VALUE children_val, children_ver;
+    /* Element-children memo (leptris-ruby#2608): the element-only
+     * child list — filled by the element-only subtree prime on a
+     * registered consumer document, by filtering children_val when
+     * the children memo is already warm, or by the per-node fetch.
+     * Version-stamped like children_val and sharing its read-only
+     * contract: the list stays valid (and the same object) until the
+     * document's mutation version moves. */
+    VALUE elems_val, elems_ver;
     /* Shape (b) hydration (leptris-ruby#631): the flat attribute
      * pairs array in exactly nf_attribute_pairs' shape, filled by
      * the subtree prime — the walk+read lane's attribute reads
@@ -292,6 +300,11 @@ struct native_node {
     VALUE mx_native, mx_context, mx_adapter, mx_node_type;
     VALUE mx_parent, mx_stamp, mx_stamp_gen;
     VALUE mx_children, mx_children_gen;
+    /* Element-children hot face memo (#2608): the prewrapped NodeSet
+     * and the children generation it was built at, the element-only
+     * counterpart of mx_children/mx_children_gen. The document-state
+     * stamp slots above are shared with the children face. */
+    VALUE mx_elems, mx_elems_gen;
     /* The Ractor-local serialize epoch at which mx_stamp was resolved
      * (leptris-ruby#808): moxml bumps it whenever a document's entity
      * state may have moved, so an inherited stamp is only trusted while
@@ -304,6 +317,9 @@ static VALUE columnar_node_for(VALUE document, VALUE owner_klass,
 static VALUE doc_klass_for_kind(VALUE document, int kind);
 static VALUE nn_prime_children_of(VALUE document, VALUE owner_klass,
                                   void *node, VALUE ver);
+static VALUE nn_prime_elements_of(VALUE document, VALUE owner_klass,
+                                  void *node, VALUE ver);
+static int slot_set_p(VALUE v);
 static void mx_prime_node(VALUE node, VALUE mx_context, VALUE mx_adapter);
 static int mx_primed_p(VALUE node);
 static VALUE mx_node_context(VALUE node);
@@ -324,6 +340,8 @@ static void nn_mark(void *p)
         rb_gc_mark(n->name_val);
     if (n->children_val != Qnil)
         rb_gc_mark(n->children_val);
+    if (n->elems_val != Qnil)
+        rb_gc_mark(n->elems_val);
     if (n->attrs_val != Qnil)
         rb_gc_mark(n->attrs_val);
     if (n->mx_native != Qnil && n->mx_native != Qfalse)
@@ -344,6 +362,8 @@ static void nn_mark(void *p)
         rb_gc_mark(n->mx_children);
     if (n->mx_children_gen != Qnil && n->mx_children_gen != Qfalse)
         rb_gc_mark(n->mx_children_gen);
+    if (n->mx_elems != Qnil && n->mx_elems != Qfalse)
+        rb_gc_mark(n->mx_elems);
 }
 
 static size_t nn_size(const void *p) { (void)p; return sizeof(struct native_node); }
@@ -811,25 +831,104 @@ static VALUE nn_type_sym(VALUE self)
     }
 }
 
+/* Element-kind probe for memoized children rows (leptris-ruby#2608):
+ * a children memo entry is one of our NativeNode wrappers (a consumer
+ * subclass still carries the nn_type TypedData); anything else is not
+ * an element. */
+static int nn_row_element_p(VALUE row)
+{
+    struct native_node *cn;
+
+    if (!rb_typeddata_is_kind_of(row, &nn_type))
+        return 0;
+    TypedData_Get_Struct(row, struct native_node, &nn_type, cn);
+    return f_node_type(cn->ptr) == NT_ELEMENT;
+}
+
+/* Element-only view of a children array (leptris-ruby#2608): returns
+ * the array itself when every child is an element (sharing the
+ * children memo, read-only like children_val), else a fresh array
+ * carrying only the element rows. */
+static VALUE nn_filter_element_rows(VALUE rows)
+{
+    long i, j, len = RARRAY_LEN(rows);
+    VALUE out = Qnil;
+
+    for (i = 0; i < len; i++) {
+        VALUE row = rb_ary_entry(rows, i);
+        int elem = nn_row_element_p(row);
+        if (out == Qnil) {
+            if (elem)
+                continue;
+            out = rb_ary_new_capa(len);
+            for (j = 0; j < i; j++)
+                rb_ary_push(out, rb_ary_entry(rows, j));
+        } else if (elem) {
+            rb_ary_push(out, row);
+        }
+    }
+    return out == Qnil ? rows : out;
+}
+
 /* Bulk children filtered to elements — the walk shape consumers
- * actually iterate (#185's element_children parity). */
+ * actually iterate (#185's element_children parity).
+ *
+ * leptris-ruby#2608: version memo. The element-only list is stamped
+ * with the document's mutation version exactly like children_val, so
+ * repeat reads on an unchanged document serve the same (read-only)
+ * array with no engine crossing and no re-filter. On a memo miss:
+ *  - an already-warm children memo (children_read ran first) is
+ *    filtered in place;
+ *  - a registered consumer document primes the subtree once through
+ *    the element-only prime (nn_prime_elements_of), filling every
+ *    element's memo in a single traversal and minting only element
+ *    wrappers;
+ *  - any other document takes the per-node fetch, filtering kinds
+ *    before wrapping so non-element children never mint a wrapper. */
 static VALUE nn_element_children(VALUE self)
 {
     struct native_node *n;
     void **buf;
     int *kinds;
     int count, i;
-    VALUE cache, out, child_klass;
+    VALUE cache, out, child_klass, doc, ver;
 
     TypedData_Get_Struct(self, struct native_node, &nn_type, n);
+    doc = n->document;
+    ver = Qnil;
+    if (doc != Qnil) {
+        ver = rb_ivar_get(doc, id_iv_version);
+        if (n->elems_ver == ver && slot_set_p(n->elems_val))
+            return n->elems_val;
+        if (n->children_ver == ver) {
+            VALUE rows = nn_children(self);
+            if (RB_TYPE_P(rows, T_ARRAY)) {
+                out = nn_filter_element_rows(rows);
+                n->elems_val = out;
+                n->elems_ver = ver;
+                return out;
+            }
+        }
+        if (!NIL_P(doc_klass_for_kind(doc, NT_ELEMENT))) {
+            out = nn_prime_elements_of(doc, rb_obj_class(self), n->ptr, ver);
+            n->elems_val = out;
+            n->elems_ver = ver;
+            return out;
+        }
+    }
     count = fetch_children_two_call(n->ptr, &buf, &kinds);
     if (count <= 0) {
         ruby_xfree(buf);
         ruby_xfree(kinds);
-        return rb_ary_new2(0);
+        out = rb_ary_new2(0);
+        if (doc != Qnil) {
+            n->elems_val = out;
+            n->elems_ver = ver;
+        }
+        return out;
     }
 
-    cache = native_cache_of(n->document);
+    cache = native_cache_of(doc);
     out = rb_ary_new();
     child_klass = klass_for_kind(rb_obj_class(self), NT_ELEMENT);
     for (i = 0; i < count; i++) {
@@ -842,13 +941,17 @@ static VALUE nn_element_children(VALUE self)
             child = nn_allocate(child_klass);
             TypedData_Get_Struct(child, struct native_node, &nn_type, cn);
             cn->ptr = buf[i];
-            cn->document = n->document;
+            cn->document = doc;
             rb_hash_aset(cache, key, child);
         }
         rb_ary_push(out, child);
     }
     ruby_xfree(buf);
     ruby_xfree(kinds);
+    if (doc != Qnil) {
+        n->elems_val = out;
+        n->elems_ver = ver;
+    }
     return out;
 }
 
@@ -2138,67 +2241,61 @@ static VALUE nf_define_hot_text(VALUE self, VALUE klass)
     return Qtrue;
 }
 
-/* Hot `children` (#808): the full prewrapped walk contract in C —
- * memo check (generation-stamped), document-state stamp validation
- * (inherited at adoption, Ruby recompute only when the children
- * generation moved), C subtree prime, bulk placement of the contract
- * slots on every child wrapper, and a NodeSet built directly
- * (prewrapped + adopted at this generation, so NodeSet#each serves
- * the rows with no per-row Ruby adoption). The entity-bearing /
- * unprimed / non-Identity paths delegate to the Ruby contract
- * (`__children_ruby`), keeping one owner for the slow semantics. */
-static VALUE nn_hot_children(VALUE self)
-{
-    struct native_node *n;
-    VALUE ctx, gen, stamp, rows, adapter, ns;
-    unsigned long epoch;
-    long i, len;
+/* Shared hot-walk helpers (#808/#2608) used by both the full
+ * `children` face and the element-only `elements` face. */
 
-    TypedData_Get_Struct(self, struct native_node, &nn_type, n);
-    ctx = n->mx_context;
-    if (!slot_set_p(ctx) || !slot_set_p(c_moxml_node_set))
-        return rb_funcall(self, id_children_ruby, 0);
-    gen = rb_ivar_get(ctx, id_children_generation);
-    if (NIL_P(gen))
-        gen = INT2FIX(0);
-    if (n->mx_children_gen == gen && slot_set_p(n->mx_children))
-        return n->mx_children;
-    n->mx_children_gen = gen;
-    n->mx_children = Qnil;
-    epoch = serialize_epoch();
-    stamp = n->mx_stamp;
+/* Resolve and validate the document-state stamp: the inherited mx_stamp
+ * is trusted while the children generation and serialize epoch still
+ * match; otherwise the consumer's Ruby `doc_state_stamp` recomputes.
+ * Returns 1 (writing the stamp and its epoch) only for a Fixnum stamp
+ * whose low bits say the document is clean (entity-free, ...); 0 means
+ * the caller delegates to its Ruby contract method. */
+static int nn_hot_stamp(VALUE self, struct native_node *n, VALUE gen,
+                        VALUE *stamp_out, unsigned long *epoch_out)
+{
+    unsigned long epoch = serialize_epoch();
+    VALUE stamp = n->mx_stamp;
+
     if (!slot_set_p(stamp) || n->mx_stamp_gen != gen ||
         n->mx_stamp_epoch != epoch) {
         stamp = rb_funcall(self, id_doc_state_stamp, 0);
         if (!FIXNUM_P(stamp))
-            return rb_funcall(self, id_children_ruby, 0);
+            return 0;
         n->mx_stamp = stamp;
         n->mx_stamp_gen = gen;
         n->mx_stamp_epoch = epoch;
     }
     if ((FIX2LONG(stamp) & 3) != 0)
-        return rb_funcall(self, id_children_ruby, 0);
-    adapter = n->mx_adapter;
-    if (!slot_set_p(adapter))
-        return rb_funcall(self, id_children_ruby, 0);
-    rows = nn_children(self);
-    if (!RB_TYPE_P(rows, T_ARRAY))
-        return rb_funcall(self, id_children_ruby, 0);
-    len = RARRAY_LEN(rows);
+        return 0;
+    *stamp_out = stamp;
+    *epoch_out = epoch;
+    return 1;
+}
+
+/* Bulk contract-slot placement + prewrapped NodeSet build shared by
+ * the hot children and hot element-children faces: one pass validates
+ * every row is a contract wrapper (NativeNode TypedData carrying the
+ * consumer Node module), primes an unprimed row in place, attaches
+ * the traversal parent and hands the parent's resolved stamp down
+ * only when the parent link differs (a revisit under the same parent
+ * is a no-op), then builds the NodeSet directly (prewrapped + adopted
+ * at this generation, so NodeSet#each serves the rows with no per-row
+ * Ruby adoption). Returns Qnil when a row fails the contract — a
+ * prior row already primed with these same values is harmless if a
+ * later row forces the caller's Ruby fallback. */
+static VALUE nn_prewrap_rows(VALUE self, VALUE rows, VALUE ctx, VALUE adapter,
+                             VALUE gen, VALUE stamp, unsigned long epoch)
+{
+    long i, len = RARRAY_LEN(rows);
+    VALUE ns;
+
     for (i = 0; i < len; i++) {
         VALUE row = rb_ary_entry(rows, i);
         struct native_node *cn;
         if (!rb_typeddata_is_kind_of(row, &nn_type) ||
             !rb_obj_is_kind_of(row, m_moxml_node))
-            /* One pass validates and adopts: a prior row already
-             * primed with these same values is harmless if a later
-             * row forces the Ruby fallback. */
-            return rb_funcall(self, id_children_ruby, 0);
+            return Qnil;
         TypedData_Get_Struct(row, struct native_node, &nn_type, cn);
-        /* Mirror the prewrapped adoption contract: prime an unprimed
-         * row in place; attach the traversal parent and hand the
-         * parent's resolved stamp down only when the parent link
-         * differs (a revisit under the same parent is a no-op). */
         if (!slot_set_p(cn->mx_context)) {
             cn->mx_native = row;
             cn->mx_context = ctx;
@@ -2213,21 +2310,105 @@ static VALUE nn_hot_children(VALUE self)
     }
     ns = rb_obj_alloc(c_moxml_node_set);
     if (NIL_P(ns))
-        return rb_funcall(self, id_children_ruby, 0);
+        return Qnil;
     rb_ivar_set(ns, id_nodes, rows);
     rb_ivar_set(ns, id_iv_mx_context, ctx);
     rb_ivar_set(ns, id_iv_parent_node, self);
     rb_ivar_set(ns, id_iv_prewrapped, Qtrue);
     rb_ivar_set(ns, id_iv_adopted_gen, gen);
+    return ns;
+}
+
+/* Hot `children` (#808): the full prewrapped walk contract in C —
+ * memo check (generation-stamped), document-state stamp validation
+ * (inherited at adoption, Ruby recompute only when the children
+ * generation moved), C subtree prime, bulk placement of the contract
+ * slots on every child wrapper, and a NodeSet built directly
+ * (prewrapped + adopted at this generation, so NodeSet#each serves
+ * the rows with no per-row Ruby adoption). The entity-bearing /
+ * unprimed / non-Identity paths delegate to the Ruby contract
+ * (`__children_ruby`), keeping one owner for the slow semantics. */
+static VALUE nn_hot_children(VALUE self)
+{
+    struct native_node *n;
+    VALUE ctx, gen, stamp, rows, adapter, ns;
+    unsigned long epoch;
+
+    TypedData_Get_Struct(self, struct native_node, &nn_type, n);
+    ctx = n->mx_context;
+    if (!slot_set_p(ctx) || !slot_set_p(c_moxml_node_set))
+        return rb_funcall(self, id_children_ruby, 0);
+    gen = rb_ivar_get(ctx, id_children_generation);
+    if (NIL_P(gen))
+        gen = INT2FIX(0);
+    if (n->mx_children_gen == gen && slot_set_p(n->mx_children))
+        return n->mx_children;
+    n->mx_children_gen = gen;
+    n->mx_children = Qnil;
+    if (!nn_hot_stamp(self, n, gen, &stamp, &epoch))
+        return rb_funcall(self, id_children_ruby, 0);
+    adapter = n->mx_adapter;
+    if (!slot_set_p(adapter))
+        return rb_funcall(self, id_children_ruby, 0);
+    rows = nn_children(self);
+    if (!RB_TYPE_P(rows, T_ARRAY))
+        return rb_funcall(self, id_children_ruby, 0);
+    ns = nn_prewrap_rows(self, rows, ctx, adapter, gen, stamp, epoch);
+    if (NIL_P(ns))
+        return rb_funcall(self, id_children_ruby, 0);
     n->mx_children = ns;
     return ns;
 }
 
-static VALUE nf_define_hot_children(VALUE self, VALUE klass,
-                                    VALUE node_set_klass,
+/* Hot `elements` (#2608): the element-children walk contract in C —
+ * the element-only counterpart of nn_hot_children. Generation-stamped
+ * memo (mx_elems/mx_elems_gen), the shared document-state stamp
+ * validation (the mx_stamp slots inherited from the parent's children
+ * adoption, Ruby doc_state_stamp recompute only when the children
+ * generation or serialize epoch moved), the version-memoized element
+ * list from nn_element_children, bulk contract-slot placement, and a
+ * prewrapped NodeSet built directly (prewrapped + adopted at this
+ * generation, so NodeSet#each serves the rows with no per-row Ruby
+ * adoption). The entity-bearing / unprimed / non-Identity paths
+ * delegate to the Ruby contract (`__elements_ruby`), the element
+ * counterpart of `__children_ruby`. */
+static VALUE nn_hot_element_children(VALUE self)
+{
+    struct native_node *n;
+    VALUE ctx, gen, stamp, rows, adapter, ns;
+    unsigned long epoch;
+
+    TypedData_Get_Struct(self, struct native_node, &nn_type, n);
+    ctx = n->mx_context;
+    if (!slot_set_p(ctx) || !slot_set_p(c_moxml_node_set))
+        return rb_funcall(self, id_elements_ruby, 0);
+    gen = rb_ivar_get(ctx, id_children_generation);
+    if (NIL_P(gen))
+        gen = INT2FIX(0);
+    if (n->mx_elems_gen == gen && slot_set_p(n->mx_elems))
+        return n->mx_elems;
+    n->mx_elems_gen = gen;
+    n->mx_elems = Qnil;
+    if (!nn_hot_stamp(self, n, gen, &stamp, &epoch))
+        return rb_funcall(self, id_elements_ruby, 0);
+    adapter = n->mx_adapter;
+    if (!slot_set_p(adapter))
+        return rb_funcall(self, id_elements_ruby, 0);
+    rows = nn_element_children(self);
+    if (!RB_TYPE_P(rows, T_ARRAY))
+        return rb_funcall(self, id_elements_ruby, 0);
+    ns = nn_prewrap_rows(self, rows, ctx, adapter, gen, stamp, epoch);
+    if (NIL_P(ns))
+        return rb_funcall(self, id_elements_ruby, 0);
+    n->mx_elems = ns;
+    return ns;
+}
+
+/* Validate the hot-walk contract classes and register them (shared by
+ * define_hot_children and define_hot_element_children). */
+static void nf_hot_contract_classes(VALUE klass, VALUE node_set_klass,
                                     VALUE node_module)
 {
-    (void)self;
     if (!RB_TYPE_P(klass, T_CLASS))
         rb_raise(rb_eTypeError, "expected a class");
     if (klass != c_native_node &&
@@ -2246,7 +2427,31 @@ static VALUE nf_define_hot_children(VALUE self, VALUE klass,
         m_moxml_node = node_module;
         rb_gc_register_mark_object(m_moxml_node);
     }
+}
+
+static VALUE nf_define_hot_children(VALUE self, VALUE klass,
+                                    VALUE node_set_klass,
+                                    VALUE node_module)
+{
+    (void)self;
+    nf_hot_contract_classes(klass, node_set_klass, node_module);
     rb_define_method(klass, "children", nn_hot_children, 0);
+    return Qtrue;
+}
+
+/* C hot element-children contract (#2608): installs the prewrapped
+ * NodeSet faces `elements` and `element_children` on the consumer's
+ * NativeNode subclass. The class must define `__elements_ruby`, the
+ * Ruby slow path for entity-bearing documents and unprimed wrappers
+ * (the element counterpart of `__children_ruby`). */
+static VALUE nf_define_hot_element_children(VALUE self, VALUE klass,
+                                            VALUE node_set_klass,
+                                            VALUE node_module)
+{
+    (void)self;
+    nf_hot_contract_classes(klass, node_set_klass, node_module);
+    rb_define_method(klass, "elements", nn_hot_element_children, 0);
+    rb_define_method(klass, "element_children", nn_hot_element_children, 0);
     return Qtrue;
 }
 
@@ -3638,6 +3843,46 @@ static VALUE nn_prime_children_of(VALUE document, VALUE owner_klass,
          * (#808) — the walk skips non-elements, and nn_name / nn_content
          * compute and memo-store the exact same values on the first
          * read that asks for them. */
+        rb_ary_push(out, wrapper);
+    }
+    return out;
+}
+
+/* Element-children subtree prime (leptris-ruby#2608): the
+ * element-only counterpart of nn_prime_children_of. ONE traversal of
+ * the subtree fills every element descendant's name memo and
+ * element-children memo (elems_val/elems_ver) directly — non-element
+ * children are skipped by construction, so a cold `.elements` walk
+ * mints only element wrappers and builds one array per element, with
+ * no per-node engine crossing and no re-filter of a full children
+ * list. Minting goes through columnar_node_for (native-cache
+ * identity). Version-stamped like the children memo: any mutation
+ * bumps @version and retires the array subtree-wide. Returns the
+ * element-only child list of `node`; the caller memo-stores it on the
+ * receiver. */
+static VALUE nn_prime_elements_of(VALUE document, VALUE owner_klass,
+                                  void *node, VALUE ver)
+{
+    VALUE out = rb_ary_new();
+    void *c;
+
+    for (c = f_first_child(node); c; c = f_next_sibling(c)) {
+        VALUE wrapper;
+        struct native_node *nn;
+        const char *name;
+
+        if (f_node_type(c) != WS_NODE_ELEMENT)
+            continue;
+        wrapper = columnar_node_for(document, owner_klass, c,
+                                    WS_NODE_ELEMENT);
+        TypedData_Get_Struct(wrapper, struct native_node, &nn_type, nn);
+        name = f_elem_name(c);
+        nn->name_val = name ? rb_enc_interned_str(name, strlen(name),
+                                                  rb_utf8_encoding())
+                            : Qnil;
+        nn->name_ver = ver;
+        nn->elems_val = nn_prime_elements_of(document, owner_klass, c, ver);
+        nn->elems_ver = ver;
         rb_ary_push(out, wrapper);
     }
     return out;
@@ -5364,6 +5609,7 @@ static void leptris_native_setup(void)
     id_children_generation = rb_intern("@children_generation");
     id_doc_state_stamp = rb_intern("doc_state_stamp");
     id_children_ruby = rb_intern("__children_ruby");
+    id_elements_ruby = rb_intern("__elements_ruby");
     id_text_ruby = rb_intern("__text_ruby");
     id_each_ruby = rb_intern("__each_ruby");
     id_nodes = rb_intern("@nodes");
@@ -5491,6 +5737,8 @@ static void leptris_native_setup(void)
                               nf_define_hot_text, 1);
     rb_define_module_function(m_native, "define_hot_children",
                               nf_define_hot_children, 3);
+    rb_define_module_function(m_native, "define_hot_element_children",
+                              nf_define_hot_element_children, 3);
     rb_define_module_function(m_native, "define_node_set_each",
                               nf_define_node_set_each, 1);
     rb_define_module_function(m_native, "serialize_epoch",

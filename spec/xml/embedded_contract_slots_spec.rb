@@ -8,9 +8,11 @@ end
 
 # leptris-ruby#808: the embedded consumer-contract slots on NativeNode
 # and the C walk faces built on them (define_hot_text,
-# define_hot_children, define_node_set_each, serialize epoch). These
-# specs exercise the binding faces directly with real documents and
-# real wrapper classes.
+# define_hot_children, define_node_set_each, serialize epoch).
+# leptris-ruby#2608 adds the element-children version memo on the base
+# face and the define_hot_element_children prewrapped NodeSet lane.
+# These specs exercise the binding faces directly with real documents
+# and real wrapper classes.
 if defined?(Leptris::XML::NativeNode)
   module Embedded808
     class Context
@@ -51,11 +53,13 @@ if defined?(Leptris::XML::NativeNode)
 
     module Contract
       class << self
-        attr_accessor :stamp, :fallback_set, :doc_state_calls
+        attr_accessor :stamp, :fallback_set, :fallback_elements_set,
+                      :doc_state_calls
 
         def reset!
           @stamp = 0
           @fallback_set = nil
+          @fallback_elements_set = nil
           @doc_state_calls = 0
         end
       end
@@ -68,6 +72,10 @@ if defined?(Leptris::XML::NativeNode)
 
       def __children_ruby
         Contract.fallback_set
+      end
+
+      def __elements_ruby
+        Contract.fallback_elements_set
       end
     end
 
@@ -97,6 +105,11 @@ RSpec.describe "NativeNode embedded contract slots (leptris-ruby#808)",
     Leptris::XML::Native.define_hot_children(
       Embedded808::TEXT, Embedded808::NodeSet, Embedded808::Contract,
     )
+    if Leptris::XML::Native.respond_to?(:define_hot_element_children)
+      Leptris::XML::Native.define_hot_element_children(
+        Embedded808::ELEMENT, Embedded808::NodeSet, Embedded808::Contract,
+      )
+    end
     if Leptris::XML::Native.respond_to?(:define_node_set_each)
       Leptris::XML::Native.define_node_set_each(Embedded808::NodeSet)
     end
@@ -108,6 +121,14 @@ RSpec.describe "NativeNode embedded contract slots (leptris-ruby#808)",
     parsed = Leptris::XML::Document.parse(
       "<r><a>one</a><b><c>two</c></b></r>",
     )
+    parsed.register_wrapper_klasses(Embedded808::KINDS)
+    wrapper = Embedded808::ELEMENT.from(parsed, parsed.native_node)
+    wrapper.contract_prime(ctx, adapter)
+    [parsed, wrapper]
+  end
+
+  def primed_element_root(ctx, xml, adapter = :adapter)
+    parsed = Leptris::XML::Document.parse(xml)
     parsed.register_wrapper_klasses(Embedded808::KINDS)
     wrapper = Embedded808::ELEMENT.from(parsed, parsed.native_node)
     wrapper.contract_prime(ctx, adapter)
@@ -301,6 +322,218 @@ RSpec.describe "NativeNode embedded contract slots (leptris-ruby#808)",
       Embedded808::NodeSet.ruby_each_calls = 0
       expect(plain.each.to_a).to eq(rows)
       expect(Embedded808::NodeSet.ruby_each_calls).to eq(1)
+    end
+  end
+
+  describe "element_children version memo (#2608)" do
+    let(:mixed_doc) do
+      Leptris::XML::Document.parse(
+        "<r>lead<a>one</a><!--note--><b><c>two</c></b>tail</r>",
+      )
+    end
+
+    it "filters mixed content to element rows and memoizes per document version" do
+      root = mixed_doc.native_node
+      first = root.element_children
+      expect(first.map(&:name)).to eq(%w[a b])
+      expect(first).to all(be_a(Leptris::XML::NativeNode))
+      expect(first.map(&:node_type)).to eq(%i[element element])
+      expect(root.element_children).to equal(first)
+    end
+
+    it "invalidates the memo when the document version advances" do
+      root = mixed_doc.native_node
+      first = root.element_children
+      expect(first.map(&:name)).to eq(%w[a b])
+
+      root.add_child(mixed_doc.native_create_element("c"))
+      second = root.element_children
+      expect(second).not_to equal(first)
+      expect(second.map(&:name)).to eq(%w[a b c])
+      expect(root.element_children).to equal(second)
+    end
+
+    it "shares the children memo object when every child is an element" do
+      doc = Leptris::XML::Document.parse("<r><a/><b/></r>")
+      root = doc.native_node
+      kids = root.children
+      elems = root.element_children
+      expect(elems).to equal(kids)
+      expect(root.children).to equal(kids)
+    end
+
+    it "reuses an already-memoized children list with the same wrapper identity" do
+      root = mixed_doc.native_node
+      kids = root.children
+      elems = root.element_children
+      elem_kids = kids.select { |k| k.node_type == :element }
+      expect(elems.map(&:address)).to eq(elem_kids.map(&:address))
+      expect(elems[0]).to equal(elem_kids[0])
+      expect(elems).not_to equal(kids)
+    end
+
+    it "primes every element's element list in one subtree traversal on a registered document" do
+      parsed = Leptris::XML::Document.parse(
+        "<r>t<a>one</a><b><c>two</c></b></r>",
+      )
+      parsed.register_wrapper_klasses(Embedded808::KINDS)
+      root = parsed.native_node
+      first = root.element_children
+      expect(first.map(&:name)).to eq(%w[a b])
+      expect(first).to all(be_a(Embedded808::ELEMENT))
+      expect(root.element_children).to equal(first)
+      # the element-only prime skips non-element children entirely
+      expect(parsed.native_cache.values.map(&:node_type).uniq)
+        .to eq([:element])
+
+      b = first[1]
+      base_face = Leptris::XML::NativeNode.instance_method(:element_children)
+      nested = base_face.bind_call(b)
+      expect(nested.map(&:name)).to eq(["c"])
+      expect(base_face.bind_call(b)).to equal(nested)
+    end
+  end
+
+  describe "define_hot_element_children (#2608)" do
+    before do
+      skip "binding lacks define_hot_element_children" unless
+        Leptris::XML::Native.respond_to?(:define_hot_element_children)
+    end
+
+    let(:mixed_xml) do
+      "<r>lead<a>one</a><!--note--><b><c>two</c></b>tail</r>"
+    end
+
+    it "builds a prewrapped NodeSet of element children, primes slots, and memoizes per generation" do
+      ctx = Embedded808::Context.new
+      _parsed, wrapper = primed_element_root(ctx, mixed_xml)
+      set = wrapper.elements
+      expect(set).to be_a(Embedded808::NodeSet)
+      expect(set.context).to equal(ctx)
+      expect(set.parent_node).to equal(wrapper)
+      expect(set.nodes.map(&:name)).to eq(%w[a b])
+      expect(set.nodes).to all(be_a(Embedded808::ELEMENT))
+      expect(wrapper.elements).to equal(set)
+      expect(wrapper.element_children).to equal(set)
+
+      a = set.nodes[0]
+      expect(a.contract_primed?).to be(true)
+      expect(a.contract_native).to equal(a)
+      expect(a.contract_context).to equal(ctx)
+      expect(a.contract_adapter).to eq(:adapter)
+      expect(a.contract_parent).to equal(wrapper)
+      expect(a.contract_stamp).to eq(0)
+
+      b = set.nodes[1]
+      expect(b.contract_primed?).to be(true)
+      expect(b.contract_parent).to equal(wrapper)
+      nested = b.elements
+      expect(nested.nodes.map(&:name)).to eq(["c"])
+      expect(nested.parent_node).to equal(b)
+      expect(nested.nodes.first.contract_parent).to equal(b)
+      expect(nested.nodes.first.contract_context).to equal(ctx)
+
+      calls = Embedded808::Contract.doc_state_calls
+      expect(wrapper.elements).to equal(set)
+      expect(Embedded808::Contract.doc_state_calls).to eq(calls)
+
+      Embedded808::NodeSet.ruby_each_calls = 0
+      seen = []
+      expect(set.each { |row| seen << row }).to equal(set)
+      expect(seen).to eq(set.nodes)
+      expect(Embedded808::NodeSet.ruby_each_calls).to eq(0)
+
+      ctx.bump
+      rebuilt = wrapper.elements
+      expect(rebuilt).not_to equal(set)
+      expect(Embedded808::Contract.doc_state_calls).to be > calls
+      expect(rebuilt.nodes.map(&:name)).to eq(%w[a b])
+      expect(rebuilt.parent_node).to equal(wrapper)
+    end
+
+    it "shares the parent's resolved stamp with the children face" do
+      ctx = Embedded808::Context.new
+      _parsed, wrapper = primed_element_root(ctx, mixed_xml)
+      children_set = wrapper.children
+      calls = Embedded808::Contract.doc_state_calls
+      set = wrapper.elements
+      expect(set).not_to equal(children_set)
+      expect(set.nodes.map(&:name)).to eq(%w[a b])
+      expect(Embedded808::Contract.doc_state_calls).to eq(calls)
+      expect(wrapper.children).to equal(children_set)
+      expect(wrapper.elements).to equal(set)
+    end
+
+    it "keeps the memoized NodeSet and rows alive across GC" do
+      ctx = Embedded808::Context.new
+      _parsed, wrapper = primed_element_root(ctx, mixed_xml)
+      set = wrapper.elements
+      rows = set.nodes
+      set = nil
+      rows = nil
+      3.times { GC.start(full_mark: true, immediate_sweep: true) }
+      again = wrapper.elements
+      expect(again).to be_a(Embedded808::NodeSet)
+      expect(again.nodes.map(&:name)).to eq(%w[a b])
+      expect(again.parent_node).to equal(wrapper)
+    end
+
+    it "re-resolves an inherited stamp when the serialize epoch advances" do
+      ctx = Embedded808::Context.new
+      _parsed, wrapper = primed_root(ctx)
+      set = wrapper.elements
+      b = set.nodes[1]
+      calls = Embedded808::Contract.doc_state_calls
+      Leptris::XML::Native.bump_serialize_epoch
+      nested = b.elements
+      expect(nested.nodes.map(&:name)).to eq(["c"])
+      expect(Embedded808::Contract.doc_state_calls).to eq(calls + 1)
+    end
+
+    it "delegates to __elements_ruby for entity stamps and unprimed nodes" do
+      ctx = Embedded808::Context.new
+      _parsed, wrapper = primed_element_root(ctx, mixed_xml)
+      fallback = Embedded808::NodeSet.new([], ctx)
+      Embedded808::Contract.fallback_elements_set = fallback
+      Embedded808::Contract.stamp = 2 # entity-bearing bit
+      expect(wrapper.elements).to equal(fallback)
+      expect(wrapper.element_children).to equal(fallback)
+
+      Embedded808::Contract.stamp = 0
+      fresh_doc = Leptris::XML::Document.parse("<r><x/></r>")
+      fresh = Embedded808::ELEMENT.from(fresh_doc, fresh_doc.native_node)
+      expect(fresh.contract_primed?).to be(false)
+      expect(fresh.elements).to equal(fallback)
+    end
+
+    it "delegates when a child row is not a contract wrapper" do
+      ctx = Embedded808::Context.new
+      parsed = Leptris::XML::Document.parse("<r><a/></r>")
+      bare = Class.new(Leptris::XML::NativeNode)
+      parsed.register_wrapper_klasses([bare])
+      wrapper = Embedded808::ELEMENT.from(parsed, parsed.native_node)
+      wrapper.contract_prime(ctx, :adapter)
+      fallback = Embedded808::NodeSet.new([], ctx)
+      Embedded808::Contract.fallback_elements_set = fallback
+      expect(wrapper.elements).to equal(fallback)
+    end
+
+    it "rejects invalid contract classes at define time" do
+      expect do
+        Leptris::XML::Native.define_hot_element_children(
+          Object, Embedded808::NodeSet, Embedded808::Contract,
+        )
+      end.to raise_error(TypeError)
+      expect do
+        Leptris::XML::Native.define_hot_element_children(
+          Embedded808::ELEMENT, Embedded808::Contract, Embedded808::Contract,
+        )
+      end.to raise_error(TypeError)
+      expect do
+        Leptris::XML::Native.define_hot_element_children(
+          Embedded808::ELEMENT, Embedded808::NodeSet, "not-a-module",
+        )
+      end.to raise_error(TypeError)
     end
   end
 
