@@ -423,6 +423,27 @@ RSpec.describe "at_xpath single-result seam (TODO.perf/16)" do
     expect(doc.at_xpath("//item[@id='8']"))
       .to eq(doc.xpath("//item[@id='8']").first)
   end
+
+  it "materializes deferred node kinds (comment, PI, document)" do
+    cdoc = Leptris::XML::Document.parse(
+      %q{<r><!-- note --><?pi data?><item id="7">x</item></r>})
+    comment = cdoc.at_xpath("//comment()")
+    expect(comment).to be_a(Leptris::XML::Comment)
+    expect(comment.content).to eq(" note ")
+    expect(cdoc.root.at_xpath("./comment()")).to equal(comment)
+    expect(comment).to equal(cdoc.xpath("//comment()").first)
+
+    pi = cdoc.at_xpath("//processing-instruction()")
+    expect(pi).to be_a(Leptris::XML::ProcessingInstruction)
+    expect(pi.target).to eq("pi")
+    expect(pi.content).to eq("data")
+    expect(pi).to equal(cdoc.xpath("//processing-instruction()").first)
+
+    root = cdoc.at_xpath("/")
+    expect(root).to be_a(Leptris::XML::Node)
+    expect(root).not_to be_a(String)
+    expect(root).to equal(cdoc.xpath("/").first)
+  end
 end
 
 RSpec.describe "inner_html one C pass (TODO.perf/18)" do
