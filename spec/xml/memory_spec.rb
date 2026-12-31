@@ -23,11 +23,16 @@ RSpec.describe "Memory hygiene", if: RUBY_ENGINE == "ruby" do
       doc.root.children.each { |k| k.children.to_a }
     end
     3.times { GC.start }
-    # Bounded, one-doc deep: the conservative stack pins the last
-    # cluster on some platforms (observed on MRI 3.4 x86/arm
-    # Linux) and releases it outright on others (macOS runners,
-    # Ruby 4.0) — either way it NEVER grows past one document.
-    expect(count_elements).to be <= 51
+    # Bounded to the last-walked documents, never growing with the
+    # loop: the conservative stack pins the last cluster(s) on some
+    # platforms and releases them outright on others (macOS runners).
+    # The loop's final two documents are the 50-element one (i=18:
+    # root + 50 <e/> = 51) and the trailing 5-element one (i=19:
+    # root + 5 <e/> = 6). Windows Ruby 4.0 pinned BOTH trailing
+    # clusters (51 + 6 = 57) while the other 18 documents were
+    # released — the residue-not-retention invariant holds; allow
+    # both trailing clusters.
+    expect(count_elements).to be <= 51 + 6
 
     # Same-depth C activity overwrites the stale native slots
     # deterministically (the mechanism the standalone repro shows
