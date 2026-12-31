@@ -143,6 +143,22 @@
   when moxml's `install_embedded_contract!` probes
   `define_hot_element_children` and the Identity classes alias
   `__elements_ruby`.
+- **Small-document fixed cost, round 2 (leptris-ruby#2604).** The
+  strict native parse lane (`Leptris::XML.parse(xml, recover: false)`
+  / `Document.parse` with no options) now reaches
+  `Native.parse_binding_document` in one dispatch — skipping the
+  options normalization, the `parse_strict` seam and the `readonly`
+  tap block — and the wrapper builder interns its ivar IDs once
+  (`rb_ivar_set`; `@c_ptr` stays lazy for `Document.create` as well as
+  parse). `Document#to_xml` calls `Native.fast_document_xml` straight
+  from `@c_address` instead of forwarding through
+  `Serialization.document_xml`. Interleaved CPU-time A/B on the
+  canonical 281-byte fixture (Ruby 4.0.7 arm64-darwin, loaded host,
+  min-of-30 x 400 iters, gem 1.10.32.0 vs this branch): `parse`
+  1.76-1.81 -> 1.30-1.51 us/iter, `parse + to_xml(indent: 2)`
+  2.10-2.21 -> 1.96-2.00 us/iter (ox 2.0 / 2.8 us/iter, so parse
+  ~1.5x ox, parse+generate ~1.4x ox on this host); gates in
+  `spec/xml/small_document_fixed_cost_spec.rb`.
 
 ### Fixed
 

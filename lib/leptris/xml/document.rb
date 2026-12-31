@@ -159,6 +159,21 @@ class Leptris::XML::Document
     if xml.empty?
       raise Leptris::XML::ParseError, "empty input"
     end
+    # Fast lane (#2604): a strict parse with no options — the shape
+    # every small-document benchmark and most strict callers use —
+    # reaches the native parse + wrapper in one dispatch, skipping the
+    # options normalization, the parse_strict seam and the readonly
+    # tap block. Same error contract as the general path.
+    if options.nil? && !recover && defined?(Leptris::XML::NATIVE_FAST)
+      doc = Leptris::XML::Native.parse_binding_document(xml)
+      if doc.nil?
+        raise Leptris::XML::ParseError,
+              "leptris_parse_string failed: " +
+              Leptris::XML::NativeSeam.last_error
+      end
+      doc.readonly! if readonly
+      return doc
+    end
     # The default path (no options) allocates nothing: ParseOptions.new
     # here would only discover flags==0 (#187 — per-call overhead is
     # most of a small-document parse). A given options object is
@@ -186,7 +201,8 @@ class Leptris::XML::Document
       end
       doc = parse_recovering(xml, options)
     end
-    doc.tap { |d| d.readonly! if readonly }
+    doc.readonly! if readonly
+    doc
   end
 
   # The strict lane: leptris_parse_string (flags == 0) or
@@ -642,8 +658,11 @@ class Leptris::XML::Document
     # and the FFI fallback keep the general path below.
     if indent_text == false && @c_address &&
        defined?(Leptris::XML::NATIVE_FAST)
-      return Leptris::XML::Serialization.document_xml(
-        @c_address, indent: indent, no_decl: no_decl, encoding: encoding)
+      # Straight to the native face (#2604): the Serialization.document_xml
+      # forward costs a call + kwargs hash per serialize on this lane
+      # (Serialization.document_xml stays for direct callers).
+      return Leptris::XML::Native.fast_document_xml(
+        @c_address, indent.to_i, !no_decl, encoding)
     end
     return "" if c_ptr.nil?
     case indent_text
