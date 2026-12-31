@@ -2775,6 +2775,14 @@ static VALUE nf_at_xpath_first(VALUE self, VALUE document,
     }
     node = materialize_xp_entry(document, binding_cache_of(document),
                                 result, buf, kind, 0);
+    /* Kinds the bulk materializer defers (comments, PIs, document
+     * and namespace nodes) come back as the sentinel; wrap the raw
+     * node address here, exactly like nf_result_at does, before the
+     * result handle is freed. Returning the sentinel after the free
+     * left Ruby re-wrapping a parked result (XPATH_RESULT_CACHED),
+     * which reads as an empty string instead of the node. */
+    if (node == m_native_sentinel)
+        node = wrap_addr_node(document, buf);
     f_xp_free(result);
     return node;
 }
