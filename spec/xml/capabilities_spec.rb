@@ -36,8 +36,8 @@ RSpec.describe Leptris::XML, '.capabilities' do
   end
 
   it 'never carries unknown bits beyond the shipped contract' do
-    # descriptor version 1 covers bits 0..24 (entity-ref nodes)
-    expect(caps[:caps] & ~((1 << 25) - 1)).to eq(0)
+    # descriptor version 1 covers bits 0..25 (batch build, leptris#2609)
+    expect(caps[:caps] & ~((1 << 26) - 1)).to eq(0)
   end
 
   it 'is stable across calls' do

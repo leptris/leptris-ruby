@@ -1,5 +1,27 @@
 ## [Unreleased]
 
+### Added — native batch construction (leptris/leptris#2609)
+
+- **`Leptris::XML::Native.build_subtree(document, parent_addr, rows)` and
+  `Leptris::XML::Native.build_document(rows)`** — marshal a flat preorder
+  row table into the engine's packed row blob (`dom/build.h`) and build
+  a whole subtree / document in ONE crossing. A row is
+  `[kind, depth, name, text, attrs]`: `kind` is `0..4` or
+  `:element/:text/:cdata/:comment/:pi`, `depth` 0 is a direct child of
+  `parent_addr` (the document level for `build_document`, where the
+  single depth-0 ELEMENT is the root and depth-0 comments/PIs are
+  prolog/epilog), `name` the element QName / PI target, `text` the
+  text/cdata/comment content or PI data, `attrs` an Array of
+  `[name, value]` pairs (ELEMENT rows only; 4-element rows omit it).
+  One document version bump covers the batch; `build_subtree` returns
+  the root wrapper minted in the document's native cache (registered
+  consumer klass when one is registered, `NativeNode` otherwise) and
+  descendants mint lazily on read; `build_document` returns a new
+  `Leptris::XML::Document` with the root pre-seeded. Invalid tables
+  raise `Leptris::XML::Error` atomically (the tree is untouched);
+  readonly / freed documents raise `ReadOnlyError` /
+  `UseAfterFreeError`.
+
 ### Changed — the release train moves to the org-owned workflow
 
 - **The release train is now `leptris/.github`'s reusable

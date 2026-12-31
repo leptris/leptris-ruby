@@ -207,6 +207,28 @@ static doc_free_fn f_doc_free;
 /* leptris-ruby#784: optional engine face (NULL on engines before the
  * symbol) — releases an absorb link that borrowed nothing. */
 static doc_unabsorb_fn f_doc_unabsorb;
+/* Batch subtree/tree construction (leptris#2609): optional faces
+ * (NULL on engines before the build API). The packed entries carry
+ * the whole row table in one crossing; the row-table entries and the
+ * ABI accessors are attached for the surface lockstep audit. */
+typedef void *(*build_subtree_packed_fn)(void *parent, const void *blob,
+                                         size_t blob_len, const void *opts,
+                                         int *status);
+typedef void *(*document_build_packed_fn)(const void *blob, size_t blob_len,
+                                          const void *opts, int *status);
+typedef void *(*build_subtree_fn)(void *parent, const void *rows,
+                                  size_t row_count, const void *opts,
+                                  int *status);
+typedef void *(*document_build_fn)(const void *rows, size_t row_count,
+                                   const void *opts, int *status);
+static build_subtree_packed_fn f_build_subtree_packed;
+static document_build_packed_fn f_document_build_packed;
+static build_subtree_fn f_build_subtree;
+static document_build_fn f_document_build;
+static uint32_t (*f_build_abi_version)(void);
+static size_t (*f_build_row_struct_size)(void);
+static size_t (*f_build_attr_struct_size)(void);
+static size_t (*f_build_options_struct_size)(void);
 
 static VALUE c_native_node;
 static VALUE c_sax_parser;
@@ -498,6 +520,16 @@ static void resolve_symbols(const char *lib_path)
     f_doc_free = (doc_free_fn)lib_sym(h, "leptris_document_free");
     f_doc_unabsorb =
         (doc_unabsorb_fn)lib_sym(h, "leptris_document_unabsorb");
+    /* Batch construction (leptris#2609): optional — NULL on older
+     * engines; the Native.build_* methods raise a clear error. */
+    f_build_subtree_packed = (build_subtree_packed_fn)lib_sym(h, "leptris_build_subtree_packed");
+    f_document_build_packed = (document_build_packed_fn)lib_sym(h, "leptris_document_build_packed");
+    f_build_subtree = (build_subtree_fn)lib_sym(h, "leptris_build_subtree");
+    f_document_build = (document_build_fn)lib_sym(h, "leptris_document_build");
+    f_build_abi_version = (uint32_t (*)(void))lib_sym(h, "leptris_build_abi_version");
+    f_build_row_struct_size = (size_t (*)(void))lib_sym(h, "leptris_build_row_struct_size");
+    f_build_attr_struct_size = (size_t (*)(void))lib_sym(h, "leptris_build_attr_struct_size");
+    f_build_options_struct_size = (size_t (*)(void))lib_sym(h, "leptris_build_options_struct_size");
     f_sax_parse = (sax_parse_fn)lib_sym(h, "leptris_sax_parse");
     f_sax_create = (sax_create_fn)lib_sym(h, "leptris_sax_parser_create");
     f_sax_feed = (sax_feed_fn)lib_sym(h, "leptris_sax_parser_feed");
@@ -5144,6 +5176,250 @@ static VALUE nf_create_binding_document(VALUE self)
     return document;
 }
 
+/* ---- Batch construction (leptris#2609) --------------------------------
+ * Native.build_subtree(document, parent_addr, rows) and
+ * Native.build_document(rows) marshal a flat Ruby row array into the
+ * engine's packed row blob (leptris/dom/build.h) and materialize the
+ * whole subtree / tree in ONE crossing. A row is
+ *   [kind, depth, name, text, attrs]
+ *   kind   0..4 or :element / :text / :cdata / :comment / :pi
+ *   depth  0 = direct child of parent_addr (the document level for
+ *          build_document: the root row and prolog/epilog comment/PI)
+ *   name   String or nil — element QName / PI target
+ *   text   String or nil — text/cdata/comment content, PI data
+ *   attrs  Array of [name, value] pairs, or nil — ELEMENT rows only
+ * Strings are copied by the engine during the call; the validation is
+ * atomic (an invalid table raises and leaves the tree untouched).
+ * The packed marshaling raises on a non-String span / wrong arity; the
+ * engine reports row validation failures through check_status_c. */
+
+struct rb_blob {
+    char *p;
+    size_t len;
+    size_t cap;
+};
+
+static int rb_blob_grow(struct rb_blob *b, size_t extra) {
+    if (b->cap >= b->len && b->cap - b->len >= extra) return 1;
+    size_t ncap = b->cap ? b->cap : 1024;
+    while (ncap - b->len < extra) {
+        if (ncap > SIZE_MAX / 2) return 0;
+        ncap *= 2;
+    }
+    char *np = (char *)realloc(b->p, ncap);
+    if (!np) return 0;
+    b->p = np;
+    b->cap = ncap;
+    return 1;
+}
+
+static void rb_blob_u32(struct rb_blob *b, uint32_t v) {
+    if (!rb_blob_grow(b, 4)) rb_raise(c_runtime_error, "out of memory marshaling build rows");
+    memcpy(b->p + b->len, &v, 4);
+    b->len += 4;
+}
+
+static void rb_blob_bytes(struct rb_blob *b, const char *s, size_t n) {
+    if (n == 0) return;
+    if (!rb_blob_grow(b, n)) rb_raise(c_runtime_error, "out of memory marshaling build rows");
+    memcpy(b->p + b->len, s, n);
+    b->len += n;
+}
+
+static void rb_blob_str_nul(struct rb_blob *b, const char *s, size_t n) {
+    rb_blob_bytes(b, s, n);
+    if (n) {
+        if (!rb_blob_grow(b, 1)) rb_raise(c_runtime_error, "out of memory marshaling build rows");
+        b->p[b->len++] = '\0';
+    }
+}
+
+static uint32_t rb_build_kind(VALUE k) {
+    if (FIXNUM_P(k)) {
+        long v = FIX2LONG(k);
+        if (v < 0 || v > 4)
+            rb_raise(c_arg_error, "row kind must be 0..4 or :element/:text/:cdata/:comment/:pi");
+        return (uint32_t)v;
+    }
+    if (SYMBOL_P(k)) {
+        ID id = SYM2ID(k);
+        if (id == rb_intern("element")) return 0;
+        if (id == rb_intern("text")) return 1;
+        if (id == rb_intern("cdata")) return 2;
+        if (id == rb_intern("comment")) return 3;
+        if (id == rb_intern("pi")) return 4;
+        rb_raise(c_arg_error, "row kind symbol must be :element/:text/:cdata/:comment/:pi");
+    }
+    rb_raise(c_type_error, "row kind must be an Integer (0..4) or Symbol");
+    return 0;
+}
+
+/* String-or-nil span (no Ruby conversion: plain Strings keep their
+ * pointer valid while the row array is on the stack). */
+static void rb_build_str(VALUE v, const char **s, size_t *n, const char *what) {
+    if (NIL_P(v)) {
+        *s = NULL;
+        *n = 0;
+        return;
+    }
+    if (!RB_TYPE_P(v, T_STRING))
+        rb_raise(c_type_error, "%s must be a String or nil", what);
+    long len = RSTRING_LEN(v);
+    if (len < 0 || (unsigned long)len > 0xFFFFFFFFUL)
+        rb_raise(c_arg_error, "%s is too long (4 GiB cap)", what);
+    *s = RSTRING_PTR(v);
+    *n = (size_t)len;
+}
+
+static void rb_build_marshal(struct rb_blob *b, VALUE rows) {
+    if (!RB_TYPE_P(rows, T_ARRAY))
+        rb_raise(c_type_error, "rows must be an Array of row Arrays");
+    long nrows = RARRAY_LEN(rows);
+    for (long i = 0; i < nrows; i++) {
+        VALUE row = rb_ary_entry(rows, i);
+        if (!RB_TYPE_P(row, T_ARRAY))
+            rb_raise(c_type_error, "row %ld must be an Array [kind, depth, name, text, attrs]", i);
+        long rlen = RARRAY_LEN(row);
+        if (rlen < 4 || rlen > 5)
+            rb_raise(c_arg_error, "row %ld must be [kind, depth, name, text, attrs]", i);
+        uint32_t kind = rb_build_kind(rb_ary_entry(row, 0));
+        VALUE dv = rb_ary_entry(row, 1);
+        if (!RB_INTEGER_TYPE_P(dv))
+            rb_raise(c_type_error, "row %ld depth must be an Integer", i);
+        unsigned long depth = NUM2ULONG(dv);
+        if (depth > 0xFFFFFFFFUL)
+            rb_raise(c_arg_error, "row %ld depth out of range", i);
+        const char *name, *text;
+        size_t name_len, text_len;
+        rb_build_str(rb_ary_entry(row, 2), &name, &name_len, "row name");
+        rb_build_str(rb_ary_entry(row, 3), &text, &text_len, "row text");
+        VALUE attrs = rlen > 4 ? rb_ary_entry(row, 4) : Qnil;
+        long nattr = 0;
+        if (!NIL_P(attrs)) {
+            if (!RB_TYPE_P(attrs, T_ARRAY))
+                rb_raise(c_type_error, "row %ld attrs must be an Array of [name, value] pairs or nil", i);
+            nattr = RARRAY_LEN(attrs);
+            if ((unsigned long)nattr > 0xFFFFFFFFUL)
+                rb_raise(c_arg_error, "row %ld attr count out of range", i);
+        }
+        rb_blob_u32(b, kind);
+        rb_blob_u32(b, (uint32_t)depth);
+        rb_blob_u32(b, (uint32_t)nattr);
+        rb_blob_u32(b, (uint32_t)name_len);
+        rb_blob_u32(b, (uint32_t)text_len);
+        rb_blob_u32(b, 0);
+        rb_blob_str_nul(b, name, name_len);
+        rb_blob_bytes(b, text, text_len);
+        for (long a = 0; a < nattr; a++) {
+            VALUE pair = rb_ary_entry(attrs, a);
+            if (!RB_TYPE_P(pair, T_ARRAY) || RARRAY_LEN(pair) != 2)
+                rb_raise(c_arg_error, "row %ld attr %ld must be a [name, value] pair", i, a);
+            const char *an, *av;
+            size_t anl, avl;
+            rb_build_str(rb_ary_entry(pair, 0), &an, &anl, "attr name");
+            rb_build_str(rb_ary_entry(pair, 1), &av, &avl, "attr value");
+            rb_blob_u32(b, (uint32_t)anl);
+            rb_blob_u32(b, (uint32_t)avl);
+            rb_blob_str_nul(b, an, anl);
+            rb_blob_bytes(b, av, avl);
+        }
+    }
+}
+
+struct rb_build_call {
+    struct rb_blob blob;
+    VALUE rows;
+    void *parent;
+    void *out;
+    int status;
+    int doc_mode;
+};
+
+static VALUE rb_build_call_run(VALUE arg) {
+    struct rb_build_call *c = (struct rb_build_call *)arg;
+    rb_build_marshal(&c->blob, c->rows);
+    const void *blob = c->blob.len ? (const void *)c->blob.p : NULL;
+    if (c->doc_mode) {
+        if (!f_document_build_packed)
+            rb_raise(c_runtime_error,
+                     "engine lacks the batch build API (leptris_document_build_packed)");
+        c->out = f_document_build_packed(blob, c->blob.len, NULL, &c->status);
+    } else {
+        if (!f_build_subtree_packed)
+            rb_raise(c_runtime_error,
+                     "engine lacks the batch build API (leptris_build_subtree_packed)");
+        c->out = f_build_subtree_packed(c->parent, blob, c->blob.len, NULL,
+                                        &c->status);
+    }
+    return Qnil;
+}
+
+static VALUE rb_build_call_cleanup(VALUE arg) {
+    struct rb_build_call *c = (struct rb_build_call *)arg;
+    free(c->blob.p);
+    c->blob.p = NULL;
+    c->blob.cap = 0;
+    c->blob.len = 0;
+    return Qnil;
+}
+
+/* Native.build_subtree(document, parent_addr, rows) -> root wrapper.
+ * The document is the binding Document (the @c_address/@version/
+ * @readonly/@native_cache owner the other binding faces take);
+ * parent_addr is the parent element's plain-Integer address. One
+ * document version bump covers the whole batch; the returned root is
+ * minted in the document's native cache (registered consumer klass
+ * when one is registered, NativeNode otherwise) and descendants mint
+ * lazily on read through the existing walk faces. */
+static VALUE nf_build_subtree(VALUE self, VALUE document, VALUE parent_addr,
+                              VALUE rows) {
+    struct rb_build_call c;
+    (void)self;
+    resolve_binding_classes();
+    if (NIL_P(rb_ivar_get(document, id_iv_c_address)))
+        rb_raise(c_use_after_free_error, "owning document has been freed");
+    if (rb_ivar_get(document, id_iv_readonly) == Qtrue)
+        rb_raise(c_readonly_error, "document is readonly — mutation attempted");
+    memset(&c, 0, sizeof c);
+    c.rows = rows;
+    c.doc_mode = 0;
+    c.parent = (void *)(uintptr_t)NUM2ULL(parent_addr);
+    if (!c.parent) rb_raise(c_arg_error, "parent address must be non-zero");
+    rb_ensure(rb_build_call_run, (VALUE)&c, rb_build_call_cleanup, (VALUE)&c);
+    if (c.status != 0) check_status_c(c.status);
+    if (!c.out) rb_raise(c_runtime_error, "leptris_build_subtree_packed failed");
+    document_advance_version(document);
+    {
+        VALUE mk = doc_klass_for_kind(document, 0);
+        if (!NIL_P(mk)) return mint_consumer_node(mk, document, c.out);
+        return wrap_new(document, c.out);
+    }
+}
+
+/* Native.build_document(rows) -> new binding Document (the same
+ * wrapper create_binding_document builds, with @root pre-seeded to
+ * the wrapping element). */
+static VALUE nf_build_document(VALUE self, VALUE rows) {
+    struct rb_build_call c;
+    VALUE document;
+    void *root;
+    (void)self;
+    resolve_binding_classes();
+    memset(&c, 0, sizeof c);
+    c.rows = rows;
+    c.doc_mode = 1;
+    rb_ensure(rb_build_call_run, (VALUE)&c, rb_build_call_cleanup, (VALUE)&c);
+    if (c.status != 0) check_status_c(c.status);
+    if (!c.out) rb_raise(c_runtime_error, "leptris_document_build_packed failed");
+    document = build_binding_document(c.out);
+    root = f_doc_root(c.out);
+    if (root) {
+        rb_ivar_set(document, rb_intern("@root"), wrap_addr_node(document, root));
+        rb_ivar_set(document, rb_intern("@root_version"), INT2FIX(0));
+    }
+    return document;
+}
+
 /* ---- Address-based fast readers (TODO.perf/01) -----------------
  * The DEFAULT binding classes call these when the bundle is
  * loaded: one C-API dispatch + rb_utf8_str_new_cstr — no FFI
@@ -5838,6 +6114,10 @@ static void leptris_native_setup(void)
                               nf_doc_handle_release, 1);
     rb_define_module_function(m_native, "create_binding_document",
                               nf_create_binding_document, 0);
+    rb_define_module_function(m_native, "build_subtree",
+                              nf_build_subtree, 3);
+    rb_define_module_function(m_native, "build_document",
+                              nf_build_document, 1);
     c_doc_handle = rb_define_class_under(m_xml, "DocHandle", c_object);
     rb_undef_alloc_func(c_doc_handle);
     c_result_handle = rb_define_class_under(m_xml, "XPathResultHandle",
