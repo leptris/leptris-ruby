@@ -1,0 +1,11 @@
+{
+  "bindings": {
+    "leptris-ruby": {
+      "missing": [
+        "leptris_capabilities"
+      ],
+      "stale": [],
+      "arity": {}
+    }
+  }
+}
