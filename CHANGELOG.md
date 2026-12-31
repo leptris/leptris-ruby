@@ -118,6 +118,31 @@
   median 1.04-1.09x on `walk+read (cold)` and 1.07x on `children
   recursion (cold)`; `xpath //field (each)` unchanged (14 allocs —
   that row's cost is moxml's NodeSet wrap loop, not the mint).
+- **Element-children version memo and C `elements` fast lane
+  (leptris-ruby#2608).** `NativeNode#element_children` carries a
+  document-version-stamped memo (same invalidation as the children
+  memo): on a registered-consumer document the first call primes
+  every element's element list in one element-only subtree traversal
+  (non-element children skipped by construction — no text/comment
+  wrappers, no children-array hydration), and repeat reads on an
+  unchanged document serve the same read-only array with no engine
+  crossing and no re-filter.
+  `Leptris::XML::Native.define_hot_element_children` (the class,
+  NodeSet class and Node module) adds the C `elements` /
+  `element_children` contract (`__elements_ruby` slow path): a
+  generation-memoized, document-state-stamp-validated prewrapped
+  NodeSet with bulk contract-slot placement, mirroring
+  `define_hot_children`.
+  Binding-side harness (Ruby 4.0.7, libleptris 1.10.26, loaded host,
+  300-record catalog): cold `.elements` walk against a simulation of
+  moxml's Ruby clean-path `elements` (children_read filter +
+  per-node NodeSet) 1534 -> 793 us min (1.9x), allocations
+  11,116 -> 4,512 (-59%); warm repeated base walk 412 -> 184 us min
+  with 1,501 -> 0 allocations; registered base cold walk 650 -> 570
+  us min, allocations unchanged. The moxml scoreboard row follows
+  when moxml's `install_embedded_contract!` probes
+  `define_hot_element_children` and the Identity classes alias
+  `__elements_ruby`.
 
 ### Fixed
 
