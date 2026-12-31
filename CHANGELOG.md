@@ -1,5 +1,18 @@
 ## [Unreleased]
 
+### Added — strict XML/Namespaces validation (leptris/leptris#2607)
+
+- **`Document.parse(..., strict_wf: true)` and
+  `Leptris::XML::ParseOptions.strict_wf` / `ParseOptions::STRICT_WF`
+  (512)** — turns on the C-side strict XML 1.0/1.1 + Namespaces in XML
+  well-formedness pre-validation: unbound element/attribute prefixes,
+  reserved `xml`/`xmlns` declarations, duplicate expanded-name
+  attributes, QName/NCName lexical errors, illegal XML characters
+  (XML 1.1 restricted characters literal vs character reference) and
+  undeclared entity references raise `Leptris::XML::ParseError` through
+  the normal error channel. A strict-WF violation never falls back to
+  the recover lane, even with `recover: true`. Off by default.
+
 ### Added — native batch construction (leptris/leptris#2609)
 
 - **`Leptris::XML::Native.build_subtree(document, parent_addr, rows)` and

@@ -153,7 +153,7 @@ class Leptris::XML::Document
   # again (~1.5x on serialbench medium). The double parse lands only
   # on malformed input, which is already an error path.
   def self.parse(xml_or_io, options: nil, readonly: false,
-                 recover: true, strict: false)
+                 recover: true, strict: false, strict_wf: false)
     recover = false if strict
     xml = xml_or_io.is_a?(String) ? xml_or_io : xml_or_io.read
     if xml.empty?
@@ -163,8 +163,10 @@ class Leptris::XML::Document
     # every small-document benchmark and most strict callers use —
     # reaches the native parse + wrapper in one dispatch, skipping the
     # options normalization, the parse_strict seam and the readonly
-    # tap block. Same error contract as the general path.
-    if options.nil? && !recover && defined?(Leptris::XML::NATIVE_FAST)
+    # tap block. Same error contract as the general path. The strict-WF
+    # flag (leptris#2607) rides the flags path below, never this lane.
+    if options.nil? && !recover && !strict_wf &&
+        defined?(Leptris::XML::NATIVE_FAST)
       doc = Leptris::XML::Native.parse_binding_document(xml)
       if doc.nil?
         raise Leptris::XML::ParseError,
@@ -181,7 +183,7 @@ class Leptris::XML::Document
     # its own recover? flag stays authoritative (recover: false passed
     # alongside a recovering options object still recovers).
     if options.nil?
-      flags = 0
+      flags = strict_wf ? Leptris::XML::ParseOptions::STRICT_WF : 0
       recovering = recover
     else
       unless options.is_a?(Leptris::XML::ParseOptions)
@@ -190,16 +192,23 @@ class Leptris::XML::Document
       options = options | Leptris::XML::ParseOptions.new(recover: true) if
         recover && !options.recover?
       flags = options.flags
+      flags |= Leptris::XML::ParseOptions::STRICT_WF if strict_wf
       recovering = options.recover?
     end
+    # Strict XML/Namespaces validation (leptris#2607) is a verdict, not
+    # a best-effort fallback: a violation raises ParseError and never
+    # reaches the recover lane, whether it was asked for by keyword or
+    # by a ParseOptions carrying the STRICT_WF flag.
+    strict_wf ||= (flags & Leptris::XML::ParseOptions::STRICT_WF) != 0
     doc = parse_strict(xml, flags)
     if doc.nil?
-      unless recovering
+      if recovering && !strict_wf
+        doc = parse_recovering(xml, options)
+      else
         raise Leptris::XML::ParseError,
               "leptris_parse_string failed: " +
               Leptris::XML::NativeSeam.last_error
       end
-      doc = parse_recovering(xml, options)
     end
     doc.readonly! if readonly
     doc

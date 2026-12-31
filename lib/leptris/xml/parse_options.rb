@@ -39,6 +39,17 @@ class Leptris::XML::ParseOptions
   SKIP_SOURCE_POSITIONS =
     Leptris::XML::FFI::LEPTRIS_PARSE_SKIP_SOURCE_POSITIONS
 
+  # Strict XML 1.0/1.1 + Namespaces in XML 1.0 well-formedness
+  # (leptris#2607): the C-side pre-validation pass rejects unbound
+  # element/attribute prefixes, reserved xml/xmlns declarations,
+  # duplicate expanded-name attributes, QName/NCName lexical errors,
+  # illegal XML characters (XML 1.1 restricted characters literal vs
+  # character reference) and undeclared entity references, reporting
+  # the violation through the normal parse-error channel. Off by
+  # default; a strict_wf parse raises Leptris::XML::ParseError on
+  # violation even when recover: true is in effect.
+  STRICT_WF = Leptris::XML::FFI::LEPTRIS_PARSE_STRICT_WF
+
   attr_reader :flags
 
   # Recover (libleptris 1.9.0, #547): a parse failure returns an
@@ -99,6 +110,10 @@ class Leptris::XML::ParseOptions
     new(SKIP_SOURCE_POSITIONS)
   end
 
+  def self.strict_wf
+    new(STRICT_WF)
+  end
+
   def dtdattr?
     @flags & DTDATTR != 0
   end
@@ -113,6 +128,10 @@ class Leptris::XML::ParseOptions
 
   def skip_source_positions?
     @flags & SKIP_SOURCE_POSITIONS != 0
+  end
+
+  def strict_wf?
+    @flags & STRICT_WF != 0
   end
 
   def dtdattr=(value)
