@@ -89,6 +89,12 @@ if !prebuilt && File.directory?(File.join(vendored, "libleptris")) &&
                "-DBUILD_TESTING=OFF", "-DLEPTRIS_BUILD_CLI=OFF",
                "-DLEPTRIS_BUILD_BENCHMARKS=OFF", "-DLEPTRIS_BUILD_MAN_PAGES=OFF",
                "-DLEPTRIS_ENABLE_UTF8PROC=ON",
+               # Same capability set as the platform gems (Rakefile
+               # CMAKE_FLAGS): the engine defaults ICONV to ON and its
+               # CMake calls find_package(Iconv REQUIRED), which fails
+               # on MSVC mswin where no iconv is installed for the
+               # source gem build (#841).
+               "-DLEPTRIS_ENABLE_ICONV=OFF",
                "-DCMAKE_PREFIX_PATH=#{u8_pre}",
                *origin_flags)
     sh_ok.call("cmake", "--build", eng_bld, "--config", "Release",
