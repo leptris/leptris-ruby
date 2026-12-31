@@ -363,3 +363,14 @@ jobs:
             [ -f "$gem" ] || continue
             gh release upload "$TAG" "$gem" --clobber || echo "::warning::asset upload skipped for ${gem}"
           done
+
+  # Release SBOM (#2613): the CycloneDX 1.5 SBOM (gem + pinned engine)
+  # rides the GitHub release next to the gem assets. Runs whenever
+  # publish completed — including a resumed publish_run_id run, where
+  # bump is skipped and sbom.yml resolves the latest release instead.
+  sbom:
+    needs: [bump, publish]
+    if: always() && !cancelled() && needs.publish.result == 'success'
+    uses: ./.github/workflows/sbom.yml
+    with:
+      tag: ${{ needs.bump.outputs.tag }}

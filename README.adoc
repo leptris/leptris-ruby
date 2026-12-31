@@ -1017,6 +1017,24 @@ bundle exec rubocop                  # lint
 CI pins libleptris to a released tag (currently v1.1.1) and builds it
 from source on each runner; see `.github/workflows/build.yml`.
 
+== Security, support and compliance
+
+* link:SECURITY.md[SECURITY.md] — how to report a vulnerability
+  (GitHub private vulnerability reporting), the CRA-aligned response
+  targets (24 h acknowledgement / 72 h triage / 1 month fix for severe or
+  memory-safety reports) and the supported-version policy.
+* link:SUPPORT.md[SUPPORT.md] — support window (at least 5 years per
+  release line), patch-only cadence, lockstep engine rides and the
+  end-of-life policy.
+* Software bill of materials: every release attaches a CycloneDX 1.5
+  `sbom.cdx.json` (the gem plus the pinned engine version), generated
+  deterministically and offline by `.github/scripts/sbom.py` via
+  `.github/workflows/sbom.yml`.
+* Engine policy: https://github.com/leptris/leptris/blob/main/SECURITY.md[SECURITY.md],
+  https://github.com/leptris/leptris/blob/main/docs/MEMORY-SAFETY.md[MEMORY-SAFETY.md]
+  and https://github.com/leptris/leptris/blob/main/docs/REPRODUCIBLE-BUILDS.md[REPRODUCIBLE-BUILDS.md]
+  in the engine repository.
+
 == License
 
 MIT — see link:LICENSE[LICENSE].
