@@ -55,6 +55,8 @@ class Leptris::XML::ResultAttr < Leptris::XML::Node
   # colon), nil for a no-namespace attribute — the same name-derived
   # semantics as Leptris::XML::Attr#prefix.
   def prefix
+    return nil unless @attr_name
+
     i = @attr_name.index(":")
     i ? @attr_name[0, i] : nil
   end
