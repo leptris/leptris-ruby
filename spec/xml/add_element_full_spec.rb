@@ -10,7 +10,7 @@ require "spec_helper"
 # The face ships in the native ext; ruby-platform installs without a
 # built bundle take a skip (every native spec's convention).
 
-# TODO.sota/04 (moxml build row): NativeNode#add_element_full is the
+# construction item 04 (moxml build row): NativeNode#add_element_full is the
 # ONE-crossing construction face — create + attrs + attach + optional
 # text + version bump + consumer mint, all in C off the parent
 # wrapper's struct. Nokogiri's equivalent build shape is five separate

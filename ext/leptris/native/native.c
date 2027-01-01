@@ -4358,7 +4358,7 @@ static VALUE nf_create_element_with_attrs_wrapped(
     return node;
 }
 
-/* TODO.sota/04 (moxml build row): ONE construction crossing for the
+/* construction item 04 (moxml build row): ONE construction crossing for the
  * consumer build shape — create + attrs + attach + optional text +
  * version bump + consumer mint, all in C off the PARENT WRAPPER's
  * struct (the document comes from the struct: no FFI twin, no
