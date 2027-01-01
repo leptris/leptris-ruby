@@ -40,7 +40,7 @@ jobs:
     with:
       gem: leptris
       engine_repo: leptris/leptris
-      engine_version: '1.10.33'
+      engine_version: '1.10.34'
       ref: ${{ github.event.pull_request.head.sha || github.sha }}
       publish: false
     secrets: inherit
