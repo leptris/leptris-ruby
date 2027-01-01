@@ -26,7 +26,7 @@ end
 # Pin for `rake compile` and the platform-gem builds. Keep in lockstep
 # with .github/workflows/build.yml (which calls `rake compile`) and the
 # CHANGELOG when libleptris releases.
-LIBLEPTRIS_VERSION = "1.10.35"
+LIBLEPTRIS_VERSION = "1.10.37"
 
 # THE SINGLE SOURCE OF TRUTH for the per-minor native bundle list AND the
 # platform set is lib/leptris/supported.rb (leptris/.github#1): the
