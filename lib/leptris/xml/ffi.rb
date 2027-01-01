@@ -168,6 +168,7 @@ module Leptris
       typedef :pointer, :leptris_relaxng
       typedef :pointer, :leptris_xsd_schema
       typedef :pointer, :leptris_xslt
+      typedef :pointer, :leptris_xslt_fn_call
       typedef :pointer, :leptris_xquery
       typedef :pointer, :leptris_schematron
       typedef :pointer, :leptris_diff
@@ -1639,6 +1640,76 @@ attach_function :leptris_parse_string,
       attach_function :leptris_xslt_apply_string_params,
         [:leptris_xslt, :leptris_document, :pointer, :size_t],
         :pointer
+      # Transform-scoped extension functions (libleptris 1.10.37, #2686):
+      # registrations live on the compiled stylesheet handle and are
+      # callable from select/match expressions, predicates, AVTs and
+      # xsl:value-of/xsl:if tests of transforms applied with that handle.
+      class XsltFnHooks < ::FFI::Struct
+        layout :struct_size, :size_t,
+               :free_user_data, :pointer,
+               :init_state, :pointer,
+               :free_state, :pointer,
+               :flags, :uint
+      end
+      XSLT_FN_ARG_STRING = 0
+      XSLT_FN_ARG_NUMBER = 1
+      XSLT_FN_ARG_BOOLEAN = 2
+      XSLT_FN_ARG_NODESET = 3
+      XSLT_FN_ARG_SEQUENCE = 4
+      XSLT_FN_ARG_OTHER = 5
+      attach_function :leptris_xslt_register_function,
+        [:leptris_xslt, :string, :string, :int, :int, :pointer, :pointer],
+        :leptris_status
+      attach_function :leptris_xslt_register_function_ex,
+        [:leptris_xslt, :string, :string, :int, :int, :pointer, :pointer,
+         :pointer],
+        :leptris_status
+      attach_function :leptris_xslt_unregister_function,
+        [:leptris_xslt, :string, :string], :leptris_status
+      attach_function :leptris_xslt_fn_arg_count,
+        [:leptris_xslt_fn_call], :size_t
+      attach_function :leptris_xslt_fn_arg_kind,
+        [:leptris_xslt_fn_call, :size_t], :int
+      attach_function :leptris_xslt_fn_arg_string,
+        [:leptris_xslt_fn_call, :size_t], UTF8_STRING
+      attach_function :leptris_xslt_fn_arg_number,
+        [:leptris_xslt_fn_call, :size_t, :pointer], :int
+      attach_function :leptris_xslt_fn_arg_boolean,
+        [:leptris_xslt_fn_call, :size_t, :pointer], :int
+      attach_function :leptris_xslt_fn_arg_type_name,
+        [:leptris_xslt_fn_call, :size_t], UTF8_STRING
+      attach_function :leptris_xslt_fn_arg_node_count,
+        [:leptris_xslt_fn_call, :size_t], :size_t
+      attach_function :leptris_xslt_fn_arg_node,
+        [:leptris_xslt_fn_call, :size_t, :size_t], :leptris_node_ref
+      attach_function :leptris_xslt_fn_arg_item_count,
+        [:leptris_xslt_fn_call, :size_t], :size_t
+      attach_function :leptris_xslt_fn_arg_item_string,
+        [:leptris_xslt_fn_call, :size_t, :size_t], UTF8_STRING
+      attach_function :leptris_xslt_fn_context_node,
+        [:leptris_xslt_fn_call], :leptris_node_ref
+      attach_function :leptris_xslt_fn_current_node,
+        [:leptris_xslt_fn_call], :leptris_node_ref
+      attach_function :leptris_xslt_fn_context_position,
+        [:leptris_xslt_fn_call], :double
+      attach_function :leptris_xslt_fn_context_size,
+        [:leptris_xslt_fn_call], :double
+      attach_function :leptris_xslt_fn_namespace_uri,
+        [:leptris_xslt_fn_call, :string], UTF8_STRING
+      attach_function :leptris_xslt_fn_user_data,
+        [:leptris_xslt_fn_call], :pointer
+      attach_function :leptris_xslt_fn_state,
+        [:leptris_xslt_fn_call], :pointer
+      attach_function :leptris_xslt_fn_fail,
+        [:leptris_xslt_fn_call, :string, :string], :void
+      attach_function :leptris_xslt_fn_return_string,
+        [:leptris_xslt_fn_call, :string], :void
+      attach_function :leptris_xslt_fn_return_number,
+        [:leptris_xslt_fn_call, :double], :void
+      attach_function :leptris_xslt_fn_return_boolean,
+        [:leptris_xslt_fn_call, :int], :void
+      attach_function :leptris_xslt_fn_return_nodes,
+        [:leptris_xslt_fn_call, :pointer, :size_t], :void
       attach_function :leptris_c14n_canonicalize,
 
         [:leptris_document, :int, :int], :pointer

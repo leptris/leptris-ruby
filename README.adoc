@@ -634,6 +634,26 @@ dispositions drop unmatched subtrees in the built-in initial
 descent (https://github.com/leptris/leptris/issues/705[#705]) —
 the other four dispositions are spec-correct. XQuery has no
 entry point yet.
+
+Transform-scoped extension functions (libleptris 1.10.37) register a
+Ruby callable on a compiled stylesheet; it is callable only from
+transforms of that handle — `select`/`match` expressions, predicates,
+attribute value templates (`{...}`), `xsl:value-of`/`xsl:if` tests, and
+top-level param expressions:
+
+[source,ruby]
+----
+style = Leptris::XML::XSLT.parse(stylesheet_xml)
+style.register_function("urn:my", "double", 1, 1) { |n| n * 2 }
+style.apply_to(doc, params: { "n" => "my:double(21)" })
+style.unregister_function("urn:my", "double")
+----
+
+Arguments arrive as Ruby values (String, Float, true/false,
+`Leptris::XML::NodeSet` for node-sets); return a String, Numeric,
+boolean, nil (empty string), an Array/NodeSet of nodes, or a single
+Node/Document. A Ruby exception or unsupported return type fails the
+transform with `Leptris::XML::XPathError` carrying the message.
 == Descriptor materialization
 
 Compile a schema descriptor once, then materialize a whole subtree
