@@ -27,12 +27,16 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-15]
+    env:
+      # ffi's platform gems cap required_ruby_version at < 4.1.dev; the
+      # ruby-platform ffi gem has no upper cap and builds from source.
+      BUNDLE_FORCE_RUBY_PLATFORM: 'true'
     steps:
       - uses: actions/checkout@v4
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '3.4'
+          ruby-version: '4.1'
           bundler-cache: true
 
       # Compiles the pinned engine (LIBLEPTRIS_VERSION), utf8proc and the
